@@ -82,6 +82,36 @@ local function notify_done(ok, msg)
     vim.notify("Qt助手: " .. msg, ok and vim.log.levels.INFO or vim.log.levels.WARN)
 end
 
+-- Windows 上 PATH 里的 GNU tar 会把 "C:\..." 当成远程主机名（rsh 语法），
+-- 报 "tar (child): Cannot connect to C: resolve failed"。
+-- 所以统一切到父目录、只传文件名，GNU tar 与 bsdtar 都适用。
+local function tar_run(flag, archive, parent)
+    return vim.system({ "tar", flag, vim.fs.basename(archive) }, { cwd = parent, text = true }):wait()
+end
+
+-- 复用已有压缩包前先校验完整性：上次下载被中断会留下截断的 tgz
+local function archive_is_readable(archive, parent)
+    if vim.fn.executable("tar") ~= 1 then
+        return true -- 交给解压阶段给出准确提示
+    end
+    local ok, res = pcall(tar_run, "-tzf", archive, parent)
+    return ok and res.code == 0
+end
+
+local function extract_docset_sync(archive, parent)
+    if vim.fn.executable("tar") ~= 1 then
+        return false, "未找到 tar, 无法解压文档集"
+    end
+    local ok, res = pcall(tar_run, "-xzf", archive, parent)
+    if not ok then
+        return false, "解压失败: " .. tostring(res)
+    end
+    if res.code ~= 0 then
+        return false, "解压失败: " .. tostring(res.stderr or res.stdout)
+    end
+    return true, nil
+end
+
 ---下载 docset 并解压到 docset_path (若尚不存在)
 ---@param cb fun(ok: boolean)
 function M.install_docset(cb)
@@ -96,9 +126,14 @@ function M.install_docset(cb)
     local parent = vim.fs.dirname(target)
     local archive = parent .. "/Qt.tgz"
     if vim.fn.filereadable(archive) == 1 and vim.fn.filereadable(target .. "/Contents/Resources/docSet.dsidx") ~= 1 then
-        -- 已有完整下载包但未解压: 直接复用, 不重新下载
-        M._extract_docset(archive, parent, target, docs, cb)
-        return
+        if archive_is_readable(archive, parent) then
+            -- 已有完整下载包但未解压: 直接复用, 不重新下载
+            M._extract_docset(archive, parent, target, docs, cb)
+            return
+        end
+        -- 上次下载被中断, 留下截断的 tgz: 删掉重新下载
+        notify_done(false, "已下载的文档集不完整, 重新下载")
+        pcall(os.remove, archive)
     end
     if vim.fn.executable("curl") ~= 1 then
         notify_done(false, "未找到 curl, 无法自动下载文档集; 请手动下载 " .. tostring(docs.docset_url))
@@ -119,17 +154,6 @@ function M.install_docset(cb)
                 M._extract_docset(archive, parent, target, docs, cb)
             end)
         end)
-end
-
-local function extract_docset_sync(archive, parent)
-    if vim.fn.executable("tar") ~= 1 then
-        return false, "未找到 tar, 无法解压文档集"
-    end
-    local out = vim.fn.system({ "tar", "-xzf", archive, "-C", parent })
-    if vim.v.shell_error ~= 0 then
-        return false, "解压失败: " .. tostring(out)
-    end
-    return true, nil
 end
 
 M._extract_docset = function(archive, parent, target, docs, cb)
