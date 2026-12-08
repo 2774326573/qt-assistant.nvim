@@ -77,9 +77,30 @@ end
 -- ==================== Bootstrap: 首次使用自动装齐 ====================
 
 M._bootstrap_started = false
+M._installing = false
+M._install_waiters = {}
+
+local function online_enabled(docs)
+    if docs.online_fallback ~= nil then
+        return docs.online_fallback == true
+    end
+    return docs.auto_bootstrap ~= false
+end
 
 local function notify_done(ok, msg)
     vim.notify("Qt助手: " .. msg, ok and vim.log.levels.INFO or vim.log.levels.WARN)
+end
+
+local function finish_install(ok)
+    M._installing = false
+    if ok then
+        M._docset = nil
+    end
+    local waiters = M._install_waiters
+    M._install_waiters = {}
+    for _, fn in ipairs(waiters) do
+        pcall(fn, ok)
+    end
 end
 
 ---下载 docset 并解压到 docset_path (若尚不存在)
@@ -88,21 +109,28 @@ function M.install_docset(cb)
     local cfg = require("qt-assistant.core.config").get()
     local docs = cfg.docs or {}
     if find_docset(docs) then
-        cb(true)
+        if cb then cb(true) end
         return
     end
+    if cb then
+        table.insert(M._install_waiters, cb)
+    end
+    if M._installing then
+        return
+    end
+    M._installing = true
     local target = vim.fs.normalize(docs.docset_path
         or (vim.fn.stdpath("data") .. "/qt-docsets/Qt.docset"))
     local parent = vim.fs.dirname(target)
     local archive = parent .. "/Qt.tgz"
     if vim.fn.filereadable(archive) == 1 and vim.fn.filereadable(target .. "/Contents/Resources/docSet.dsidx") ~= 1 then
         -- 已有完整下载包但未解压: 直接复用, 不重新下载
-        M._extract_docset(archive, parent, target, docs, cb)
+        M._extract_docset(archive, parent, target, docs, finish_install)
         return
     end
     if vim.fn.executable("curl") ~= 1 then
         notify_done(false, "未找到 curl, 无法自动下载文档集; 请手动下载 " .. tostring(docs.docset_url))
-        cb(false)
+        finish_install(false)
         return
     end
     vim.fn.mkdir(parent, "p")
@@ -113,10 +141,10 @@ function M.install_docset(cb)
                 if res.code ~= 0 or vim.fn.getfsize(archive) < 100 then
                     notify_done(false, "文档集下载失败 (网络?): " .. tostring(res.stderr))
                     os.remove(archive)
-                    cb(false)
+                    finish_install(false)
                     return
                 end
-                M._extract_docset(archive, parent, target, docs, cb)
+                M._extract_docset(archive, parent, target, docs, finish_install)
             end)
         end)
 end
@@ -141,7 +169,7 @@ M._extract_docset = function(archive, parent, target, docs, cb)
             cb(false)
             return
         end
-        if not vim.fn.filereadable(target .. "/Contents/Resources/docSet.dsidx") then
+        if vim.fn.filereadable(target .. "/Contents/Resources/docSet.dsidx") ~= 1 then
             notify_done(false, "文档集内容校验失败 (docSet.dsidx 缺失)")
             cb(false)
             return
@@ -277,40 +305,104 @@ local function dsidx_path(docset)
     return docset .. "/Contents/Resources/docSet.dsidx"
 end
 
+local function ensure_docset(docs, cb)
+    local docset = find_docset(docs)
+    if docset then
+        cb(docset)
+        return
+    end
+    if online_enabled(docs) then
+        M.install_docset(function(ok)
+            if ok then
+                cb(find_docset(docs))
+            else
+                cb(nil)
+            end
+        end)
+        return
+    end
+    vim.notify(
+        "Qt助手: 未找到离线文档集 (docset)。请在 setup 中设置 docs.docset_path,\n"
+            .. "例如 docs = { docset_path = 'E:/Tools/docsets/Qt.docset' }",
+        vim.log.levels.WARN)
+    cb(nil)
+end
+
+local function extract_anchor_symbol(entry)
+    local path = tostring(entry and entry.path or "")
+    local frag = path:match("#(.+)$")
+    if frag and frag ~= "" then
+        local apple = frag:match("//apple_ref/[^/]+/(.+)$")
+        local sym = apple or frag
+        sym = sym:gsub("%%(%x%x)", function(hex)
+            return string.char(tonumber(hex, 16))
+        end)
+        sym = sym:gsub("%s+$", "")
+        if sym ~= "" then
+            return sym
+        end
+    end
+    local name = tostring(entry and entry.name or "")
+    local member = name:match("::([^:]+)$")
+    if member and member ~= "" then
+        return member
+    end
+    return nil
+end
+
+local function find_symbol_line(lines, sym)
+    if not sym or sym == "" then
+        return nil
+    end
+    local heading_match = nil
+    local body_match = nil
+    for i, line in ipairs(lines) do
+        if line:find(sym, 1, true) then
+            if line:match("^#+%s") then
+                heading_match = i
+                break
+            elseif not body_match then
+                body_match = i
+            end
+        end
+    end
+    return heading_match or body_match
+end
+
+M._extract_anchor_symbol = extract_anchor_symbol
+M._find_symbol_line = find_symbol_line
+
 --- Search the docset index for a term.
 -- @param term string  search term (e.g. "QString::arg", "paint")
 -- @param cb function(entries)  called with array of {name,type,path} or nil on error
 function M.search(term, cb)
     local cfg = require("qt-assistant.core.config").get()
     local docs = cfg.docs or {}
-    local docset = find_docset(docs)
-    if not docset then
-        vim.notify(
-            "Qt助手: 未找到离线文档集 (docset)。请在 setup 中设置 docs.docset_path,\n"
-                .. "例如 docs = { docset_path = 'E:/Tools/docsets/Qt.docset' }",
-            vim.log.levels.WARN)
-        cb(nil)
-        return
-    end
-    local python = find_python(docs)
-    local limit = tostring(docs.limit or 50)
-    local argv = {
-        python, script_path(), "search",
-        dsidx_path(docset), term, limit,
-    }
-    vim.system(argv, { text = true }, function(res)
-        local entries = nil
-        if res.code == 0 and res.stdout and res.stdout ~= "" then
-            local ok, decoded = pcall(vim.json.decode, res.stdout)
-            if ok and type(decoded) == "table" then
-                entries = decoded
+    ensure_docset(docs, function(docset)
+        if not docset then
+            cb(nil)
+            return
+        end
+        local python = find_python(docs)
+        local limit = tostring(docs.limit or 50)
+        local argv = {
+            python, script_path(), "search",
+            dsidx_path(docset), term, limit,
+        }
+        vim.system(argv, { text = true }, function(res)
+            local entries = nil
+            if res.code == 0 and res.stdout and res.stdout ~= "" then
+                local ok, decoded = pcall(vim.json.decode, res.stdout)
+                if ok and type(decoded) == "table" then
+                    entries = decoded
+                end
             end
-        end
-        if not entries then
-            vim.notify("Qt助手: 文档搜索失败: " .. tostring(res.stderr or res.code), vim.log.levels.ERROR)
-        end
-        vim.schedule(function()
-            cb(entries)
+            if not entries then
+                vim.notify("Qt助手: 文档搜索失败: " .. tostring(res.stderr or res.code), vim.log.levels.ERROR)
+            end
+            vim.schedule(function()
+                cb(entries)
+            end)
         end)
     end)
 end
@@ -319,68 +411,80 @@ end
 function M.open_page(entry)
     local cfg = require("qt-assistant.core.config").get()
     local docs = cfg.docs or {}
-    local docset = find_docset(docs)
-    if not docset then
-        vim.notify("Qt助手: 未找到离线文档集, 请配置 docs.docset_path", vim.log.levels.WARN)
-        return
-    end
-    local python = find_python(docs)
-    local argv = { python, script_path(), "render", docset, entry.path }
+    ensure_docset(docs, function(docset)
+        if not docset then
+            return
+        end
+        local python = find_python(docs)
+        local argv = { python, script_path(), "render", docset, entry.path }
+        if online_enabled(docs) then
+            table.insert(argv, "--fetch-online")
+        end
 
-    vim.system(argv, { text = true }, function(res)
-        vim.schedule(function()
-            if res.code ~= 0 or not res.stdout or res.stdout == "" then
-                vim.notify("Qt助手: 渲染文档失败: " .. tostring(res.stderr or res.code), vim.log.levels.ERROR)
-                return
-            end
-            local lines = vim.split(res.stdout:gsub("\r", ""), "\n")
-            while #lines > 1 and lines[#lines] == "" do
-                table.remove(lines)
-            end
-            local buf = vim.api.nvim_create_buf(true, true)
-            vim.api.nvim_buf_set_name(buf, "qt-docs://" .. entry.name)
-            vim.bo[buf].buftype = "nofile"
-            vim.bo[buf].bufhidden = "wipe"
-            vim.bo[buf].swapfile = false
-            vim.bo[buf].modifiable = true
-            vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-            vim.bo[buf].filetype = "markdown"
-            vim.bo[buf].modifiable = false
-
-            local win = vim.api.nvim_get_current_win()
-            if vim.api.nvim_win_get_config(win).relative ~= "" then
-                -- already in a floating window (e.g. called from the main UI): open a split below
-                vim.cmd("split")
-                win = vim.api.nvim_get_current_win()
-            else
-                -- normal window: vertical split to keep code visible
-                vim.cmd("vsplit")
-                win = vim.api.nvim_get_current_win()
-            end
-            vim.api.nvim_win_set_buf(win, buf)
-            local width = vim.api.nvim_win_get_width(win)
-            if width > 120 then
-                vim.api.nvim_win_set_width(win, math.floor(width / 2))
-            end
-            vim.wo[win].wrap = true
-            vim.wo[win].linebreak = true
-            vim.wo[win].spell = false
-            vim.wo[win].number = false
-            vim.wo[win].relativenumber = false
-            vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = buf, silent = true, desc = "关闭文档" })
-
-            -- 若装了 outline.nvim: 为文档 buffer 打开标题大纲侧边栏 (markdown provider)
+        vim.system(argv, { text = true }, function(res)
             vim.schedule(function()
-                local ok_outline, outline = pcall(require, "outline")
-                if not ok_outline then
-                    return -- 未安装 outline.nvim, 静默跳过
+                if res.code ~= 0 or not res.stdout or res.stdout == "" then
+                    vim.notify("Qt助手: 渲染文档失败: " .. tostring(res.stderr or res.code), vim.log.levels.ERROR)
+                    return
                 end
-                -- outline.nvim 懒加载时 config 可能未初始化; 只在未初始化时补一次默认 setup
-                local cfg_ok, ocfg = pcall(require, "outline.config")
-                if cfg_ok and ocfg.o and next(ocfg.o) == nil then
-                    pcall(outline.setup, {})
+                local lines = vim.split(res.stdout:gsub("\r", ""), "\n")
+                while #lines > 1 and lines[#lines] == "" do
+                    table.remove(lines)
                 end
-                pcall(outline.open_outline, { focus_outline = false })
+                local buf = vim.api.nvim_create_buf(true, true)
+                vim.api.nvim_buf_set_name(buf, "qt-docs://" .. entry.name)
+                vim.bo[buf].buftype = "nofile"
+                vim.bo[buf].bufhidden = "wipe"
+                vim.bo[buf].swapfile = false
+                vim.bo[buf].modifiable = true
+                vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+                vim.bo[buf].filetype = "markdown"
+                vim.bo[buf].modifiable = false
+
+                local win = vim.api.nvim_get_current_win()
+                if vim.api.nvim_win_get_config(win).relative ~= "" then
+                    -- already in a floating window (e.g. called from the main UI): open a split below
+                    vim.cmd("split")
+                    win = vim.api.nvim_get_current_win()
+                else
+                    -- normal window: vertical split to keep code visible
+                    vim.cmd("vsplit")
+                    win = vim.api.nvim_get_current_win()
+                end
+                vim.api.nvim_win_set_buf(win, buf)
+                local width = vim.api.nvim_win_get_width(win)
+                if width > 120 then
+                    vim.api.nvim_win_set_width(win, math.floor(width / 2))
+                end
+                vim.wo[win].wrap = true
+                vim.wo[win].linebreak = true
+                vim.wo[win].spell = false
+                vim.wo[win].number = false
+                vim.wo[win].relativenumber = false
+                vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = buf, silent = true, desc = "关闭文档" })
+
+                local sym = extract_anchor_symbol(entry)
+                local target_line = find_symbol_line(lines, sym)
+                if target_line then
+                    pcall(vim.api.nvim_win_set_cursor, win, { target_line, 0 })
+                    pcall(vim.api.nvim_win_call, win, function()
+                        vim.cmd("normal! zz")
+                    end)
+                end
+
+                -- 若装了 outline.nvim: 为文档 buffer 打开标题大纲侧边栏 (markdown provider)
+                vim.schedule(function()
+                    local ok_outline, outline = pcall(require, "outline")
+                    if not ok_outline then
+                        return -- 未安装 outline.nvim, 静默跳过
+                    end
+                    -- outline.nvim 懒加载时 config 可能未初始化; 只在未初始化时补一次默认 setup
+                    local cfg_ok, ocfg = pcall(require, "outline.config")
+                    if cfg_ok and ocfg.o and next(ocfg.o) == nil then
+                        pcall(outline.setup, {})
+                    end
+                    pcall(outline.open_outline, { focus_outline = false })
+                end)
             end)
         end)
     end)

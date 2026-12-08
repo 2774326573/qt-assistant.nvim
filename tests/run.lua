@@ -845,6 +845,119 @@ check('QtHelp discovers only real host Qt shortcuts', function()
     if not ok then error(err) end
 end)
 
+check('docset renders fragment paths, extracts anchor symbols, and supports online fallback', function()
+    local docset = require('qt-assistant.core.docset')
+    local cfg = require('qt-assistant.core.config')
+
+    eq(docset._extract_anchor_symbol({
+        name = 'QAtomicInteger::testAndSetAcquire',
+        path = 'doc.qt.io/qt-6/qatomicinteger.html#//apple_ref/Function/testAndSetAcquire',
+    }), 'testAndSetAcquire')
+    eq(docset._extract_anchor_symbol({
+        name = 'QString::arg',
+        path = 'doc.qt.io/qt-6/qstring.html',
+    }), 'arg')
+    eq(docset._find_symbol_line({
+        '# QAtomicInteger',
+        'Overview text',
+        '### bool testAndSetAcquire(T expectedValue, T newValue)',
+    }, 'testAndSetAcquire'), 3)
+
+    local ds = temp_dir('docset-test') .. '/Qt.docset'
+    write_file(ds .. '/Contents/Resources/docSet.dsidx', { '' })
+    write_file(ds .. '/Contents/Resources/Documents/doc.qt.io/qt-6/qatomicinteger.html', {
+        '<html><body><h1>QAtomicInteger</h1><h3>bool testAndSetAcquire()</h3><p>Atomic compare.</p></body></html>',
+    })
+    local python = vim.fn.executable('python3') == 1 and 'python3' or 'python'
+    if vim.fn.executable(python) == 1 then
+        local script = root .. '/scripts/docset.py'
+        local res = vim.system({
+            python, script, 'render', ds,
+            'doc.qt.io/qt-6/qatomicinteger.html#//apple_ref/Function/testAndSetAcquire',
+        }, { text = true }):wait(5000)
+        eq(res.code, 0, 'fragment path render failed: ' .. tostring(res.stderr))
+        truthy(res.stdout:find('testAndSetAcquire', 1, true) ~= nil, 'rendered markdown missing symbol')
+
+        local dash_res = vim.system({
+            python, script, 'render', ds,
+            '<dash_entry_name=testAndSetAcquire>doc.qt.io/qt-6/qatomicinteger.html#//apple_ref/Function/testAndSetAcquire',
+        }, { text = true }):wait(5000)
+        eq(dash_res.code, 0, 'dash_entry prefix render failed: ' .. tostring(dash_res.stderr))
+
+        local trav = vim.system({
+            python, script, 'render', ds, '../../etc/passwd',
+        }, { text = true }):wait(5000)
+        truthy(trav.code ~= 0, 'path traversal must fail')
+    end
+
+    local old_system = vim.system
+    local old_install = docset.install_docset
+    local old_notify = vim.notify
+    local captured_argv = nil
+    local install_called = 0
+    vim.notify = function() end
+    vim.system = function(argv, _opts, cb)
+        captured_argv = argv
+        if cb then
+            cb({ code = 1, stdout = '', stderr = 'mocked' })
+        end
+    end
+    local ok, err = pcall(function()
+        docset._docset = nil
+        cfg.setup({
+            enable_default_keymaps = false,
+            docs = { docset_path = ds, auto_bootstrap = true },
+        })
+        docset.open_page({
+            name = 'QAtomicInteger::testAndSetAcquire',
+            path = 'doc.qt.io/qt-6/qatomicinteger.html#//apple_ref/Function/testAndSetAcquire',
+        })
+        truthy(captured_argv ~= nil, 'open_page did not invoke docset.py')
+        eq(captured_argv[#captured_argv], '--fetch-online', 'online mode should pass --fetch-online')
+
+        captured_argv = nil
+        docset._docset = nil
+        cfg.setup({
+            enable_default_keymaps = false,
+            docs = { docset_path = ds, auto_bootstrap = false },
+        })
+        docset.open_page({
+            name = 'QAtomicInteger::testAndSetAcquire',
+            path = 'doc.qt.io/qt-6/qatomicinteger.html#//apple_ref/Function/testAndSetAcquire',
+        })
+        truthy(captured_argv ~= nil, 'offline open_page did not invoke docset.py')
+        truthy(captured_argv[#captured_argv] ~= '--fetch-online', 'offline mode must not pass --fetch-online')
+
+        local missing_ds = temp_dir('docset-missing') .. '/Qt.docset'
+        docset._docset = nil
+        docset.install_docset = function(cb)
+            install_called = install_called + 1
+            if cb then cb(false) end
+        end
+        cfg.setup({
+            enable_default_keymaps = false,
+            docs = { docset_path = missing_ds, auto_bootstrap = true },
+        })
+        local search_done = false
+        docset.search('QString', function() search_done = true end)
+        eq(install_called, 1, 'online search should auto-download missing docset')
+        eq(search_done, true)
+
+        docset._docset = nil
+        cfg.setup({
+            enable_default_keymaps = false,
+            docs = { docset_path = missing_ds, auto_bootstrap = false },
+        })
+        docset.search('QString', function() end)
+        eq(install_called, 1, 'offline search must not auto-download missing docset')
+    end)
+    vim.system = old_system
+    docset.install_docset = old_install
+    vim.notify = old_notify
+    docset._docset = nil
+    if not ok then error(err) end
+end)
+
 io.stdout:write(string.format('\n%d passed, %d failed\n', passed, #failures))
 io.stdout:flush()
 if #failures > 0 then
