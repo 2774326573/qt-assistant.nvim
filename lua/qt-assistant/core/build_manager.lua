@@ -751,6 +751,42 @@ function M.package_project()
     end)
 end
 
+local function open_build_output()
+    local buffer = vim.api.nvim_create_buf(false, true)
+    vim.bo[buffer].bufhidden = "wipe"
+    local window = vim.api.nvim_open_win(buffer, false, {
+        relative = "editor",
+        anchor = "SW",
+        row = vim.o.lines - vim.o.cmdheight - 1,
+        col = 0,
+        width = math.max(1, vim.o.columns - 2),
+        height = math.max(1, math.min(14, vim.o.lines - vim.o.cmdheight - 4)),
+        style = "minimal",
+        border = "rounded",
+        title = " Qt Build ",
+    })
+    local channel = vim.api.nvim_open_term(buffer, {})
+    vim.keymap.set({ "n", "t" }, "<Esc>", function()
+        if vim.api.nvim_win_is_valid(window) then
+            vim.api.nvim_win_close(window, true)
+        end
+    end, { buffer = buffer })
+
+    local function append(_, data)
+        if data and vim.api.nvim_buf_is_valid(buffer) then
+            vim.api.nvim_chan_send(channel, table.concat(data, "\r\n"))
+        end
+    end
+
+    local function close()
+        if vim.api.nvim_win_is_valid(window) then
+            vim.api.nvim_win_close(window, true)
+        end
+    end
+
+    return { append = append, close = close }
+end
+
 -- Build with CMake (async)
 function M.build_with_cmake_async(project_root, build_dir, build_type, opts)
     local system = require('qt-assistant.core.system')
@@ -786,10 +822,13 @@ function M.build_with_cmake_async(project_root, build_dir, build_type, opts)
     end
     
     vim.notify("⚙️  Configuring with CMake...", vim.log.levels.INFO)
+    local output = open_build_output()
     
     vim.fn.jobstart(configure_cmd, {
         cwd = project_root,
+        on_stdout = output.append,
         on_stderr = function(_, data)
+            output.append(nil, data)
             if data and #data > 0 then
                 for _, line in ipairs(data) do
                     if line and line ~= "" and not line:match("^$") then
@@ -804,7 +843,7 @@ function M.build_with_cmake_async(project_root, build_dir, build_type, opts)
             vim.schedule(function()
                 if exit_code == 0 then
                     vim.notify("✅ CMake configure completed", vim.log.levels.INFO)
-                    M.start_cmake_build(cmake_path, project_root, build_dir, build_type, opts)
+                    M.start_cmake_build(cmake_path, project_root, build_dir, build_type, opts, output)
                 else
                     vim.notify("❌ CMake configure failed (exit code: " .. exit_code .. ")", vim.log.levels.ERROR)
                     if opts and opts.on_failure then
@@ -817,7 +856,7 @@ function M.build_with_cmake_async(project_root, build_dir, build_type, opts)
 end
 
 -- Start CMake build step
-function M.start_cmake_build(cmake_path, project_root, build_dir, build_type, opts)
+function M.start_cmake_build(cmake_path, project_root, build_dir, build_type, opts, output)
     local build_cmd = { cmake_path, "--build", build_dir }
 
     -- For multi-config generators (Visual Studio, Xcode, Ninja Multi-Config), passing --config is required.
@@ -830,9 +869,13 @@ function M.start_cmake_build(cmake_path, project_root, build_dir, build_type, op
     table.insert(build_cmd, "--parallel")
     
     vim.notify("🔨 Building project...", vim.log.levels.INFO)
+    output = output or open_build_output()
     
     vim.fn.jobstart(build_cmd, {
+        cwd = project_root,
+        on_stdout = output.append,
         on_stderr = function(_, data)
+            output.append(nil, data)
             if data and #data > 0 then
                 for _, line in ipairs(data) do
                     if line and line ~= "" and not line:match("^$") then
@@ -846,6 +889,7 @@ function M.start_cmake_build(cmake_path, project_root, build_dir, build_type, op
         on_exit = function(_, exit_code)
             vim.schedule(function()
                 if exit_code == 0 then
+                    output.close()
                     vim.notify("🎉 Build completed successfully!", vim.log.levels.INFO)
                     export_after_cmake_build(project_root, build_dir, build_type)
                     if opts and opts.on_success then
