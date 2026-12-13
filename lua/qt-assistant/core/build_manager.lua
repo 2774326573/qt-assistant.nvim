@@ -28,7 +28,7 @@ end
 function M.detect_build_system(project_root)
     project_root = project_root or get_config().project_root
 
-    local prefer = get_config().build_system
+    local prefer = require("qt-assistant.core.project_layout").preference(project_root) or get_config().build_system
     if prefer and prefer ~= "" and prefer ~= "auto" and project_has_build_file(project_root, prefer) then
         return prefer
     end
@@ -84,6 +84,11 @@ end
 function M.build_project(build_type, opts)
     build_type = build_type or "Debug"
     opts = opts or {}
+    local root = get_config().project_root
+    local layout = require("qt-assistant.core.project_layout")
+    if layout.prompt_if_ambiguous(root, function() M.build_project(build_type, opts) end) then
+        return true
+    end
 
     M._last_build_type = build_type
     
@@ -419,23 +424,36 @@ local function run_qt_deploy_if_available(target_path, build_type)
     return false
 end
 
-local function export_after_cmake_build(project_root, build_dir, build_type)
+local function start_logged_job(command, options, output)
+    options.on_stdout = output.append
+    options.on_stderr = output.append
+    local ok, job = pcall(vim.fn.jobstart, command, options)
+    if not ok or job <= 0 then
+        output.append(nil, { ("无法启动 %s：%s"):format(command[1], job), "" })
+        options.on_exit(nil, ok and job or -1)
+    end
+end
+
+local function export_after_cmake_build(project_root, build_dir, build_type, output)
     local cfg = get_config()
     if not (cfg.export and cfg.export.enabled) then
+        output.close()
         return
     end
 
     local system = require('qt-assistant.core.system')
     local cmake_path = system.find_executable('cmake')
     if not cmake_path then
-        vim.notify('❌ CMake not found. Cannot export build artifacts.', vim.log.levels.ERROR)
+        output.append(nil, { "CMake executable not found on PATH.", "" })
+        output.fail("CMake 导出", -1)
         return
     end
 
     local export_root = get_export_root(project_root)
     local ok, err = ensure_dir(export_root)
     if not ok then
-        vim.notify('❌ Failed to create export directory: ' .. tostring(err), vim.log.levels.ERROR)
+        output.append(nil, { "无法创建导出目录：" .. tostring(err), "" })
+        output.fail("CMake 导出", -1)
         return
     end
 
@@ -446,26 +464,16 @@ local function export_after_cmake_build(project_root, build_dir, build_type)
     table.insert(cmd, build_type or 'Release')
 
     vim.notify('📤 Exporting to: ' .. export_root, vim.log.levels.INFO)
-    vim.fn.jobstart(cmd, {
+    start_logged_job(cmd, {
         cwd = project_root,
-        on_stderr = function(_, data)
-            if data and #data > 0 then
-                for _, line in ipairs(data) do
-                    if line and line ~= '' and not line:match('^%s*$') then
-                        vim.schedule(function()
-                            vim.notify('Export: ' .. line, vim.log.levels.WARN)
-                        end)
-                    end
-                end
-            end
-        end,
         on_exit = function(_, exit_code)
             vim.schedule(function()
                 if exit_code ~= 0 then
-                    vim.notify('❌ Export failed (exit code: ' .. exit_code .. ')', vim.log.levels.ERROR)
+                    output.fail("CMake 导出", exit_code)
                     return
                 end
 
+                output.close()
                 vim.notify('✅ Export completed', vim.log.levels.INFO)
 
                 -- Deploy Qt DLLs on Windows
@@ -517,7 +525,7 @@ local function export_after_cmake_build(project_root, build_dir, build_type)
                 end
             end)
         end
-    })
+    }, output)
 end
 
 -- Install project (CMake and xmake)
@@ -751,7 +759,115 @@ function M.package_project()
     end)
 end
 
-local function open_build_output()
+local function cmake_advice(log)
+    local lower = log:lower()
+    if log:find("STL1000", 1, true) then
+        local minimum = log:match("expected Clang ([%d.]+)")
+        return "Clang 与当前 MSVC 标准库不兼容"
+            .. (minimum and ("，需要 Clang " .. minimum .. " 或更新版本。") or "。")
+            .. "可用已安装的 Visual Studio C++ 工具链配置新的构建目录，或更新 LLVM 后重新配置。",
+            "https://releases.llvm.org/"
+    elseif lower:find("qt[56]config%.cmake") or log:find("未找到Qt5或Qt6", 1, true) then
+        return "CMake 未找到项目需要的 Qt。运行 :QtSelectKit（如可用），或将已安装 kit 的路径加入 CMAKE_PREFIX_PATH。核对 Qt 版本、架构和编译器。",
+            "https://doc.qt.io/qt-6/cmake-making-qt-available.html"
+    elseif lower:find("cmake executable not found", 1, true) then
+        return "找不到 CMake。检查安装路径是否在 PATH 中，或打开官方页面查看安装方式。",
+            "https://cmake.org/download/"
+    elseif lower:find("cmake_make_program", 1, true) then
+        return "CMake 找不到生成器对应的构建程序。核对 Ninja、Make 或 MSBuild 是否已安装并可用。",
+            "https://cmake.org/cmake/help/latest/variable/CMAKE_MAKE_PROGRAM.html"
+    elseif lower:find("cmake_cxx_compiler", 1, true) or lower:find("cmake_c_compiler", 1, true) then
+        return "CMake 无法使用当前编译器。检查工具链是否已安装，以及终端能否找到编译器。切换编译器时使用新的构建目录。",
+            "https://cmake.org/cmake/help/latest/manual/cmake.1.html"
+    elseif lower:find("does not match the generator", 1, true)
+        or lower:find("does not match the source", 1, true) then
+        return "已有 CMake 缓存对应其他生成器或源码目录。选择新的构建目录后重新配置。",
+            "https://cmake.org/cmake/help/latest/manual/cmake.1.html"
+    elseif lower:find("unresolved external symbol", 1, true) or lower:find("undefined reference", 1, true) then
+        return "链接失败。检查报错符号所属的库是否链接，以及库与当前构建的架构和配置是否一致。"
+    elseif lower:find("file install cannot find", 1, true) or lower:find("cmake_install.cmake", 1, true) then
+        return "检查 CMake 安装规则指向的文件是否已生成，并确认构建和导出使用相同的配置。",
+            "https://cmake.org/cmake/help/latest/manual/cmake.1.html#install-a-project"
+    elseif lower:find("lnk1104", 1, true) or lower:find("cannot open output file", 1, true) then
+        return "无法打开链接文件。核对报错路径；如果是输出的可执行文件，请关闭正在运行的实例再重试。"
+    elseif lower:find("permission denied", 1, true) or lower:find("access is denied", 1, true) then
+        return "构建进程无法访问文件。检查输出路径的权限，以及目标程序是否仍在运行并占用文件。"
+    end
+    return "请先查看输出窗口中最早出现的错误，或复制日志继续排查。"
+end
+
+local function install_build_tool(package)
+    local winget = vim.fn.exepath("winget")
+    if winget == "" then
+        vim.notify("找不到 WinGet。请检查 Windows 应用安装程序。", vim.log.levels.ERROR)
+        return
+    end
+    vim.cmd("botright new")
+    vim.bo.bufhidden = "wipe"
+    local job = vim.fn.jobstart({ winget, "install", "--id", package, "--exact", "--source", "winget" }, {
+        term = true,
+        on_exit = function(_, code)
+            vim.schedule(function()
+                if code == 0 then
+                    vim.notify("安装完成。请重开 Neovim 以加载新的 PATH，再运行 :QtBuild。")
+                else
+                    vim.notify("WinGet 安装未完成，请查看终端输出。退出码 " .. code, vim.log.levels.WARN)
+                end
+            end)
+        end,
+    })
+    if job <= 0 then
+        vim.notify("无法启动 WinGet。", vim.log.levels.ERROR)
+    else
+        vim.cmd.startinsert()
+    end
+end
+
+local build_with_cmake_async
+
+local function retry_with_vs2022(context)
+    local build_dir = vim.fs.normalize(context.build_dir)
+    local backup = build_dir .. ".clang-backup-" .. os.date("%Y%m%d-%H%M%S")
+    if vim.uv.fs_lstat(backup) then
+        vim.notify("备份路径已存在，已取消重配。", vim.log.levels.ERROR)
+        return
+    end
+    local ok, err = vim.uv.fs_rename(build_dir, backup)
+    if not ok then
+        vim.notify("无法备份旧构建目录：" .. tostring(err), vim.log.levels.ERROR)
+        return
+    end
+    vim.notify("旧构建目录已备份到 " .. backup)
+    build_with_cmake_async(context.project_root, build_dir, context.build_type, context.opts, {
+        "-G", "Visual Studio 17 2022", "-A", "x64",
+        "-D" .. context.qt_package .. "_DIR=" .. context.qt_dir,
+    })
+end
+
+local function vs_recovery(log, context)
+    if not context or not log:find("STL1000", 1, true) then
+        return false
+    end
+    local expected = vim.fs.normalize(vim.fs.joinpath(context.project_root, "build"))
+    if vim.fs.normalize(context.build_dir) ~= expected then
+        return false
+    end
+    local stat = vim.uv.fs_lstat(expected)
+    local cache = vim.fs.joinpath(expected, "CMakeCache.txt")
+    if not stat or stat.type ~= "directory" or vim.fn.filereadable(cache) ~= 1 then
+        return false
+    end
+    for _, line in ipairs(vim.fn.readfile(cache)) do
+        if line:match("^CMAKE_TOOLCHAIN_FILE:[^=]+=[^%s]") then return false end
+        local package, dir = line:match("^(Qt[56])_DIR:[^=]+=(.+)$")
+        if dir and vim.fs.normalize(dir):lower():find("/msvc%d+_64/") and vim.fn.isdirectory(dir) == 1 then
+            context.qt_package, context.qt_dir = package, dir
+        end
+    end
+    return context.qt_dir ~= nil
+end
+
+local function open_build_output(context)
     local buffer = vim.api.nvim_create_buf(false, true)
     vim.bo[buffer].bufhidden = "wipe"
     local window = vim.api.nvim_open_win(buffer, false, {
@@ -766,15 +882,20 @@ local function open_build_output()
         title = " Qt Build ",
     })
     local channel = vim.api.nvim_open_term(buffer, {})
+    vim.bo[buffer].scrollback = 10000
     vim.keymap.set({ "n", "t" }, "<Esc>", function()
         if vim.api.nvim_win_is_valid(window) then
             vim.api.nvim_win_close(window, true)
         end
     end, { buffer = buffer })
 
+    local chunks = {}
     local function append(_, data)
-        if data and vim.api.nvim_buf_is_valid(buffer) then
-            vim.api.nvim_chan_send(channel, table.concat(data, "\r\n"))
+        if data then
+            chunks[#chunks + 1] = table.concat(data, "\n")
+            if vim.api.nvim_buf_is_valid(buffer) then
+                vim.api.nvim_chan_send(channel, table.concat(data, "\r\n"))
+            end
         end
     end
 
@@ -784,16 +905,64 @@ local function open_build_output()
         end
     end
 
-    return { append = append, close = close }
+    local function fail(stage, code)
+        local log = table.concat(chunks)
+        local advice, url = cmake_advice(log)
+        local summary = ("%s失败（退出码 %s）"):format(stage, code)
+        local first_error
+        for _, line in ipairs(vim.split(log, "\n", { plain = true, trimempty = true })) do
+            local lower = line:lower()
+            if lower:find("error", 1, true) or lower:find("错误", 1, true) then
+                first_error = line
+                break
+            end
+        end
+        if first_error then summary = summary .. "\n" .. first_error end
+        append(nil, { "", summary, advice, "" })
+        vim.notify(summary .. "\n" .. advice, vim.log.levels.ERROR)
+        local choices = { "保留输出窗口", "复制日志到寄存器" }
+        if url then choices[#choices + 1] = "打开官方说明" end
+        local install_choice, package
+        local retry_choice = "备份旧 build，用 VS 2022 x64 重新配置并构建"
+        if vim.fn.has("win32") == 1 then
+            local lower = log:lower()
+            if lower:find("cmake executable not found", 1, true) then
+                package = "Kitware.CMake"
+            elseif lower:find("cmake_make_program", 1, true) and lower:find("ninja", 1, true) then
+                package = "Ninja-build.Ninja"
+            end
+            if package and vim.fn.exepath("winget") ~= "" then
+                install_choice = "通过 WinGet 安装 " .. package
+                choices[#choices + 1] = install_choice
+            end
+            if vs_recovery(log, context) then choices[#choices + 1] = retry_choice end
+        end
+        vim.ui.select(choices, { prompt = "构建失败后的操作" }, function(choice)
+            if choice == "复制日志到寄存器" then
+                vim.fn.setreg('"', log)
+                vim.notify("构建日志已复制到默认寄存器")
+            elseif choice == "打开官方说明" then
+                vim.ui.open(url)
+            elseif choice == retry_choice then
+                retry_with_vs2022(context)
+            elseif choice and choice == install_choice then
+                install_build_tool(package)
+            end
+        end)
+    end
+
+    return { append = append, close = close, fail = fail }
 end
 
 -- Build with CMake (async)
-function M.build_with_cmake_async(project_root, build_dir, build_type, opts)
+build_with_cmake_async = function(project_root, build_dir, build_type, opts, configure_args)
     local system = require('qt-assistant.core.system')
     local cmake_path = system.find_executable("cmake")
     
     if not cmake_path then
-        vim.notify("❌ CMake not found. Please install CMake.", vim.log.levels.ERROR)
+        local output = open_build_output()
+        output.append(nil, { "CMake executable not found on PATH.", "" })
+        output.fail("CMake 启动", -1)
         if opts and opts.on_failure then
             opts.on_failure(-1)
         end
@@ -808,6 +977,7 @@ function M.build_with_cmake_async(project_root, build_dir, build_type, opts)
         "-DCMAKE_BUILD_TYPE=" .. build_type,
         "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
     }
+    vim.list_extend(configure_cmd, configure_args or {})
     
     -- Add vcpkg toolchain file if enabled
     local config = get_config()
@@ -822,38 +992,28 @@ function M.build_with_cmake_async(project_root, build_dir, build_type, opts)
     end
     
     vim.notify("⚙️  Configuring with CMake...", vim.log.levels.INFO)
-    local output = open_build_output()
+    local output = open_build_output({
+        project_root = project_root, build_dir = build_dir, build_type = build_type, opts = opts,
+    })
     
-    vim.fn.jobstart(configure_cmd, {
+    start_logged_job(configure_cmd, {
         cwd = project_root,
-        on_stdout = output.append,
-        on_stderr = function(_, data)
-            output.append(nil, data)
-            if data and #data > 0 then
-                for _, line in ipairs(data) do
-                    if line and line ~= "" and not line:match("^$") then
-                        vim.schedule(function()
-                            vim.notify("CMake: " .. line, vim.log.levels.WARN)
-                        end)
-                    end
-                end
-            end
-        end,
         on_exit = function(_, exit_code)
             vim.schedule(function()
                 if exit_code == 0 then
                     vim.notify("✅ CMake configure completed", vim.log.levels.INFO)
                     M.start_cmake_build(cmake_path, project_root, build_dir, build_type, opts, output)
                 else
-                    vim.notify("❌ CMake configure failed (exit code: " .. exit_code .. ")", vim.log.levels.ERROR)
+                    output.fail("CMake 配置", exit_code)
                     if opts and opts.on_failure then
                         opts.on_failure(exit_code)
                     end
                 end
             end)
         end
-    })
+    }, output)
 end
+M.build_with_cmake_async = build_with_cmake_async
 
 -- Start CMake build step
 function M.start_cmake_build(cmake_path, project_root, build_dir, build_type, opts, output)
@@ -869,41 +1029,29 @@ function M.start_cmake_build(cmake_path, project_root, build_dir, build_type, op
     table.insert(build_cmd, "--parallel")
     
     vim.notify("🔨 Building project...", vim.log.levels.INFO)
-    output = output or open_build_output()
+    output = output or open_build_output({
+        project_root = project_root, build_dir = build_dir, build_type = build_type, opts = opts,
+    })
     
-    vim.fn.jobstart(build_cmd, {
+    start_logged_job(build_cmd, {
         cwd = project_root,
-        on_stdout = output.append,
-        on_stderr = function(_, data)
-            output.append(nil, data)
-            if data and #data > 0 then
-                for _, line in ipairs(data) do
-                    if line and line ~= "" and not line:match("^$") then
-                        vim.schedule(function()
-                            vim.notify("Build: " .. line, vim.log.levels.WARN)
-                        end)
-                    end
-                end
-            end
-        end,
         on_exit = function(_, exit_code)
             vim.schedule(function()
                 if exit_code == 0 then
-                    output.close()
                     vim.notify("🎉 Build completed successfully!", vim.log.levels.INFO)
-                    export_after_cmake_build(project_root, build_dir, build_type)
+                    export_after_cmake_build(project_root, build_dir, build_type, output)
                     if opts and opts.on_success then
                         opts.on_success()
                     end
                 else
-                    vim.notify("❌ Build failed (exit code: " .. exit_code .. ")", vim.log.levels.ERROR)
+                    output.fail("CMake 构建", exit_code)
                     if opts and opts.on_failure then
                         opts.on_failure(exit_code)
                     end
                 end
             end)
         end
-    })
+    }, output)
 end
 
 -- Build with qmake (async)
@@ -936,33 +1084,36 @@ function M.build_with_qmake_async(project_root, build_dir, opts)
     -- Generate Makefile
     local qmake_cmd = {qmake_path, pro_file, "-o", build_dir .. "/Makefile"}
     
-    vim.fn.jobstart(qmake_cmd, {
+    local output = open_build_output()
+    start_logged_job(qmake_cmd, {
         cwd = build_dir,
         on_exit = function(_, exit_code)
             vim.schedule(function()
                 if exit_code == 0 then
                     vim.notify("✅ qmake completed", vim.log.levels.INFO)
-                    M.start_make_build(project_root, build_dir, opts)
+                    M.start_make_build(project_root, build_dir, opts, output)
                 else
-                    vim.notify("❌ qmake failed (exit code: " .. exit_code .. ")", vim.log.levels.ERROR)
+                    output.fail("qmake 配置", exit_code)
                     if opts and opts.on_failure then
                         opts.on_failure(exit_code)
                     end
                 end
             end)
         end
-    })
+    }, output)
 end
 
 -- Start make build
-function M.start_make_build(project_root, build_dir, opts)
+function M.start_make_build(project_root, build_dir, opts, output)
     local system = require('qt-assistant.core.system')
     local make_tool = system.find_executable('mingw32-make')
         or system.find_executable('nmake')
         or system.find_executable('make')
 
+    output = output or open_build_output()
     if not make_tool then
-        vim.notify("❌ No make tool found (mingw32-make/nmake/make)", vim.log.levels.ERROR)
+        output.append(nil, { "未找到 mingw32-make、nmake 或 make。请启动与 Qt kit 匹配的工具链环境。", "" })
+        output.fail("Make 启动", -1)
         if opts and opts.on_failure then
             opts.on_failure(-1)
         end
@@ -979,11 +1130,12 @@ function M.start_make_build(project_root, build_dir, opts)
 
     vim.notify("🔨 Building with " .. vim.fn.fnamemodify(make_tool, ':t') .. "...", vim.log.levels.INFO)
     
-    vim.fn.jobstart(make_cmd, {
+    start_logged_job(make_cmd, {
         cwd = build_dir,
         on_exit = function(_, exit_code)
             vim.schedule(function()
                 if exit_code == 0 then
+                    output.close()
                     vim.notify("🎉 Build completed successfully!", vim.log.levels.INFO)
 
                     -- Best-effort export for qmake builds: copy main exe to export/bin and deploy Qt runtime on Windows.
@@ -1009,14 +1161,14 @@ function M.start_make_build(project_root, build_dir, opts)
                         opts.on_success()
                     end
                 else
-                    vim.notify("❌ Build failed (exit code: " .. exit_code .. ")", vim.log.levels.ERROR)
+                    output.fail("Make 构建", exit_code)
                     if opts and opts.on_failure then
                         opts.on_failure(exit_code)
                     end
                 end
             end)
         end
-    })
+    }, output)
 end
 
 local function run_in_terminal(argv)
@@ -1139,7 +1291,9 @@ function M.build_with_xmake_async(project_root, build_type, opts)
     local system = require('qt-assistant.core.system')
     local xmake_path = system.find_executable("xmake")
     if not xmake_path then
-        vim.notify("❌ xmake not found. Install it from https://xmake.io", vim.log.levels.ERROR)
+        local output = open_build_output()
+        output.append(nil, { "未找到 xmake。请检查 PATH 或参阅 https://xmake.io 安装。", "" })
+        output.fail("xmake 启动", -1)
         if opts.on_failure then
             opts.on_failure(-1)
         end
@@ -1148,35 +1302,26 @@ function M.build_with_xmake_async(project_root, build_type, opts)
 
     local cmd = M.xmake_build_argv(xmake_path, project_root)
     vim.notify("⚙️  Building with xmake using the project's configured mode...", vim.log.levels.INFO)
-    vim.fn.jobstart(cmd, {
+    local output = open_build_output()
+    start_logged_job(cmd, {
         cwd = project_root,
-        on_stderr = function(_, data)
-            if data and #data > 0 then
-                for _, line in ipairs(data) do
-                    if line and line ~= "" and not line:match("^%s*$") then
-                        vim.schedule(function()
-                            vim.notify("xmake: " .. line, vim.log.levels.WARN)
-                        end)
-                    end
-                end
-            end
-        end,
         on_exit = function(_, exit_code)
             vim.schedule(function()
                 if exit_code == 0 then
+                    output.close()
                     vim.notify("🎉 Build completed successfully!", vim.log.levels.INFO)
                     if opts.on_success then
                         opts.on_success()
                     end
                 else
-                    vim.notify("❌ xmake build failed (exit code: " .. exit_code .. ")", vim.log.levels.ERROR)
+                    output.fail("xmake 构建", exit_code)
                     if opts.on_failure then
                         opts.on_failure(exit_code)
                     end
                 end
             end)
         end
-    })
+    }, output)
 end
 
 function M.clean_project()

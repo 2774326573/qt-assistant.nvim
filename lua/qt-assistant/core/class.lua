@@ -22,6 +22,23 @@ end
 -- Main function to create Qt class
 function M.create_qt_class(class_name, class_type, options)
     options = options or {}
+    local config = require('qt-assistant.core.config').get()
+    local root = config.project_root
+    local layout = require("qt-assistant.core.project_layout")
+    local backend = layout.backend(root)
+    local active = require("qt-assistant.core.build_manager").detect_build_system(root)
+    if backend then
+        if active ~= backend then return false, "请切回模块布局对应的构建系统。" end
+        local modules = layout.modules(root)
+        local module = options.module or (#modules == 1 and modules[1])
+        if not module or not vim.tbl_contains(modules, module) then
+            return false, "请先选择有效的所属模块。"
+        end
+        options = vim.tbl_extend("force", options, { module = module, module_root = root .. "/modules/" .. module })
+        if options.custom_dir and not vim.fs.relpath(options.module_root, options.custom_dir) then
+            return false, "生成目录必须位于选中的模块内。"
+        end
+    end
     
     -- Get template configuration
     local template_config = templates.get_template_config(class_type)
@@ -49,8 +66,11 @@ function M.create_qt_class(class_name, class_type, options)
     end
     
     -- Update CMakeLists.txt if enabled
-    local config = require('qt-assistant.core.config').get()
-    if config.auto_update_cmake then
+    if backend then
+        if not layout.add_sources(root, options.module, files) then
+            return false, "源码已生成，但无法更新模块构建文件。"
+        end
+    elseif config.auto_update_cmake and active == "cmake" then
         cmake.add_source_files(files)
     end
     

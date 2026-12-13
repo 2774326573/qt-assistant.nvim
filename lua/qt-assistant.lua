@@ -20,7 +20,7 @@ function M.setup(user_config)
 			return name == "xmake.lua" or name == "CMakeLists.txt" or name:match("%.pro$")
 		end)
 		if root then
-			config.update_project_root(root)
+			config.update_project_root(require("qt-assistant.core.project_layout").project_root(root))
 		end
 	end
 
@@ -442,6 +442,14 @@ function M.create_class(class_name, class_type, options)
 		return
 	end
 
+	local root = M.get_config().project_root
+	local layout = require("qt-assistant.core.project_layout")
+	if layout.prompt_if_ambiguous(root, function() M.create_class(class_name, class_type, options) end) then return end
+	if layout.backend(root) and not (options and options.module) then
+		return layout.choose_module(root, function(module)
+			if module then M.create_class(class_name, class_type, vim.tbl_extend("force", options or {}, { module = module })) end
+		end)
+	end
 	local core = require("qt-assistant.core.class")
 	local success, error_msg = core.create_qt_class(class_name, class_type, options or {})
 
@@ -485,6 +493,17 @@ function M.create_class_from_ui(ui_file, class_name)
 		vim.notify("UI file not found: " .. ui_file, vim.log.levels.ERROR)
 		return false
 	end
+	local layout = require("qt-assistant.core.project_layout")
+	local backend = layout.backend(project_root)
+	local module
+	if backend then
+		local relative = vim.fs.relpath(project_root, vim.fn.fnamemodify(ui_file_path, ":p"))
+		module = relative and relative:gsub("\\", "/"):match("^modules/([^/]+)/")
+		if not module or not vim.tbl_contains(layout.modules(project_root), module) then
+			vim.notify("请在所属模块目录中打开 .ui 文件。", vim.log.levels.ERROR)
+			return false
+		end
+	end
 	
 	-- Analyze UI file
 	local ui_info = designer.analyze_ui_file(ui_file_path)
@@ -506,6 +525,7 @@ function M.create_class_from_ui(ui_file, class_name)
 	
 	-- Create class with UI integration
 	local success, error_msg = core.create_qt_class(class_name, class_type, {
+		module = module,
 		ui_file = ui_file_path,
 		ui_class_name = ui_info.class_name,
 		include_ui = true
@@ -515,7 +535,10 @@ function M.create_class_from_ui(ui_file, class_name)
 		vim.notify(string.format("Successfully created %s class from UI file: %s", class_type, class_name), vim.log.levels.INFO)
 		
 		-- Update CMakeLists.txt if enabled
-		if M.get_config().auto_update_cmake then
+		if module then
+			layout.add_sources(project_root, module, { ui = { full_path = vim.fn.fnamemodify(ui_file_path, ":p") } })
+		elseif M.get_config().auto_update_cmake
+			and require("qt-assistant.core.build_manager").detect_build_system(project_root) == "cmake" then
 			local cmake = require("qt-assistant.core.cmake")
 			cmake.add_ui_file(ui_file_path)
 		end
@@ -1094,6 +1117,39 @@ end
 -- Add third-party library configuration
 -- 添加第三方库配置
 function M.add_third_party_library()
+	local root = M.get_config().project_root
+	local layout = require("qt-assistant.core.project_layout")
+	if layout.prompt_if_ambiguous(root, M.add_third_party_library) then return end
+	local backend = layout.backend(root)
+	if backend then
+		if require("qt-assistant.core.build_manager").detect_build_system(root) ~= backend then
+			vim.notify("请切回模块布局对应的构建系统。", vim.log.levels.WARN)
+			return
+		end
+		return layout.choose_module(root, function(module)
+			if not module then return end
+			vim.ui.input({ prompt = "第三方包名称：" }, function(package)
+				if not package then return end
+				local function register(target)
+					if layout.add_dependency(root, module, package, target) then
+						vim.notify(("已为模块 %s 登记依赖 %s"):format(module, package))
+					else
+						vim.notify("依赖名称或导入目标无效，或写入失败。", vim.log.levels.ERROR)
+					end
+				end
+				if backend == "cmake" then
+					vim.ui.input({ prompt = "导入目标（例如 fmt::fmt）：", default = package .. "::" .. package },
+						function(target) if target then register(target) end end)
+				else
+					register()
+				end
+			end)
+		end)
+	end
+	if require("qt-assistant.core.build_manager").detect_build_system(root) == "xmake" then
+		vim.notify("请在根 Xmake 脚本声明 add_requires()，并在使用依赖的目标登记 add_packages()。", vim.log.levels.WARN)
+		return
+	end
 	vim.ui.input({
 		prompt = "Library name: "
 	}, function(lib_name)

@@ -47,6 +47,7 @@ local REQUIRED_MODULES = {
     'qt-assistant.core.file_manager',
     'qt-assistant.core.history',
     'qt-assistant.core.lsp',
+    'qt-assistant.core.project_layout',
     'qt-assistant.core.project_manager',
     'qt-assistant.core.scripts',
     'qt-assistant.core.system',
@@ -61,6 +62,9 @@ local COMMAND_TARGETS = {
         { 'qt-assistant.core.project_manager', 'new_project' },
         { 'qt-assistant.core.project_manager', 'new_project_interactive' },
         { 'qt-assistant.core.project_manager', 'new_project_interactive_preset' },
+    },
+    QtSelectBuildSystem = {
+        { 'qt-assistant.core.project_layout', 'choose_backend' },
     },
     QtOpenProject = {
         { 'qt-assistant', 'open_project' },

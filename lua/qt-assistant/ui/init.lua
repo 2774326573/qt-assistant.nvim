@@ -492,6 +492,18 @@ end
 
 -- 使用选项创建类
 function M.create_class_with_options(class_name, class_type, options)
+    options = options or {}
+    local root = require("qt-assistant.core.config").get().project_root
+    local layout = require("qt-assistant.core.project_layout")
+    if layout.backend(root) and not options.module then
+        return layout.choose_module(root, function(module)
+            if module then
+                M.create_class_with_options(class_name, class_type, vim.tbl_extend("force", options, {
+                    module = module, module_root = root .. "/modules/" .. module,
+                }))
+            end
+        end)
+    end
     vim.notify("Creating " .. class_type .. " class: " .. class_name, vim.log.levels.INFO)
     
     -- 延迟加载core模块以避免循环依赖

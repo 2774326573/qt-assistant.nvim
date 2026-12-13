@@ -47,7 +47,7 @@ vim.api.nvim_create_user_command('QtNewProject', function(opts)
             local project_manager = require('qt-assistant.core.project_manager')
             local enable_tests = false
             local test_framework = nil
-            local generate_xmake = false
+            local build_system = "cmake"
             local cxx_standard = nil
             for i = 3, #args do
                 local flag = tostring(args[i]):lower()
@@ -57,8 +57,8 @@ vim.api.nvim_create_user_command('QtNewProject', function(opts)
                 elseif flag == 'gtest' or flag == 'googletest' then
                     enable_tests = true
                     test_framework = 'gtest'
-                elseif flag == 'xmake' then
-                    generate_xmake = true
+                elseif flag == 'xmake' or flag == 'cmake' then
+                    build_system = flag
                 elseif flag:match('^%d%d$') then
                     cxx_standard = flag
                 end
@@ -66,7 +66,7 @@ vim.api.nvim_create_user_command('QtNewProject', function(opts)
             project_manager.new_project(args[1], args[2], cxx_standard or '17', nil, {
                 enable_tests = enable_tests,
                 test_framework = test_framework,
-                generate_xmake = generate_xmake,
+                build_system = build_system,
             })
         elseif #args >= 2 then
             -- QtNewProject <name> <template>
@@ -93,11 +93,19 @@ end, {
             -- Complete C++ standard
             return {'11', '14', '17', '20', '23'}
         elseif arg_count >= 3 then
-            return {'tests', 'gtest', 'xmake', '11', '14', '17', '20', '23'}
+            return {'tests', 'gtest', 'cmake', 'xmake', '11', '14', '17', '20', '23'}
         end
         return {}
     end
 })
+
+vim.api.nvim_create_user_command('QtSelectBuildSystem', function()
+    if not ensure_loaded() then return end
+    local root = require('qt-assistant.core.config').get().project_root
+    require('qt-assistant.core.project_layout').choose_backend(root, function(backend)
+        vim.notify("当前工程使用 " .. backend)
+    end)
+end, { desc = 'Choose the build system for a dual-build project' })
 
 vim.api.nvim_create_user_command('QtOpenProject', function(opts)
     if not ensure_loaded() then return end
@@ -131,7 +139,8 @@ vim.api.nvim_create_user_command('QtAddModule', function(opts)
                 test_framework = 'gtest'
             end
         end
-        require('qt-assistant.core.project_manager').add_module(args[1], args[2], nil, { enable_tests = enable_tests, test_framework = test_framework })
+        local root = require('qt-assistant.core.config').get().project_root
+        require('qt-assistant.core.project_manager').add_module(args[1], args[2], root, { enable_tests = enable_tests, test_framework = test_framework })
     else
         require('qt-assistant.core.project_manager').add_module_interactive()
     end

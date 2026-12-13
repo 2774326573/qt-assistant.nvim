@@ -352,6 +352,11 @@ function M.new_project(project_name, template_type, cxx_standard, root_dir, opts
     
     -- Create project directory
     local project_path = base_dir .. "/" .. project_name
+    local layout = require("qt-assistant.core.project_layout")
+    if opts.build_system and (not layout.valid_name(project_name) or vim.uv.fs_lstat(project_path)) then
+        vim.notify("工程名称无效或目标目录已存在。", vim.log.levels.ERROR)
+        return false
+    end
     local success, error_msg = file_manager.ensure_directory_exists(project_path)
     if not success then
         vim.notify("Failed to create project directory: " .. error_msg, vim.log.levels.ERROR)
@@ -359,12 +364,20 @@ function M.new_project(project_name, template_type, cxx_standard, root_dir, opts
     end
     
     -- Create project structure
-    M.create_project_structure(project_path, template_type, opts)
-    
-    -- Generate project files with C++ standard
-    M.create_project_files(project_path, template_type, project_name, cxx_standard, opts)
+    if opts.build_system then
+        if not layout.initialize(project_path, project_name, opts.build_system, cxx_standard,
+            opts.enable_tests, opts.enable_tests and opts.test_framework == "gtest") then return false end
+        if template_type ~= "multi_project" then
+            local module_path = project_path .. "/modules/" .. project_name
+            if not M.write_managed_module(module_path, template_type, project_name, cxx_standard, opts)
+                or not layout.register_module(project_path, project_name) then return false end
+        end
+    else
+        M.create_project_structure(project_path, template_type, opts)
+        M.create_project_files(project_path, template_type, project_name, cxx_standard, opts)
+    end
 
-    if opts.generate_xmake then
+    if not opts.build_system and opts.generate_xmake then
         local xmake_content = M.generate_xmake_content(template_type, project_name, cxx_standard, opts)
         file_manager.write_file(project_path .. "/xmake.lua", xmake_content)
     end
@@ -388,6 +401,17 @@ function M.new_project(project_name, template_type, cxx_standard, root_dir, opts
     end
     
     return true
+end
+
+function M.write_managed_module(path, template, name, standard, opts)
+    if not file_manager.ensure_directory_exists(path) then return false end
+    M.create_project_structure(path, template, opts)
+    M.create_project_files(path, template, name, standard, opts)
+    if opts.build_system == "xmake" then
+        return file_manager.write_file(path .. "/xmake.lua",
+            M.generate_xmake_content(template, name, standard, opts))
+    end
+    return file_manager.file_exists(path .. "/CMakeLists.txt")
 end
 
 -- Create project directory structure
@@ -458,6 +482,11 @@ function M.create_project_files(project_path, template_type, project_name, cxx_s
     for _, file_name in ipairs(template.files) do
         local file_content = M.generate_template_file(file_name, template_type, template_vars)
         if file_content then
+            if file_name == "CMakeLists.txt" and opts.build_system == "cmake" then
+                -- The root owns the compiler, toolchain and runtime for all modules.
+                local declaration = file_content:find("\nproject%(")
+                if declaration then file_content = file_content:sub(declaration + 1) end
+            end
             if file_name == "CMakeLists.txt" and opts.enable_tests then
                 file_content = file_content .. "\n\n# Testing (optional)\ninclude(CTest)\nenable_testing()\nadd_subdirectory(tests)\n"
             end
@@ -469,7 +498,9 @@ function M.create_project_files(project_path, template_type, project_name, cxx_s
             end
             file_path = file_path .. "/" .. file_name
             
-            file_manager.write_file(file_path, file_content)
+            if opts.build_system ~= "xmake" or file_name ~= "CMakeLists.txt" then
+                file_manager.write_file(file_path, file_content)
+            end
         end
     end
 
@@ -492,7 +523,9 @@ function M.create_project_files(project_path, template_type, project_name, cxx_s
         end
 
         local tests_cmake = templates.render_template(tests_cmake_template, template_vars)
-        file_manager.write_file(tests_dir .. "/CMakeLists.txt", tests_cmake)
+        if opts.build_system ~= "xmake" then
+            file_manager.write_file(tests_dir .. "/CMakeLists.txt", tests_cmake)
+        end
 
         local test_cpp = templates.render_template(test_cpp_template, template_vars)
         file_manager.write_file(tests_dir .. "/test_basic.cpp", test_cpp)
@@ -615,6 +648,14 @@ function M.get_recommended_cxx_standard(qt_version)
 end
 
 -- Interactive project creation with C++ standard selection
+local function choose_new_build_system(project_name, template_type, standard, root, opts)
+    vim.ui.select({ "cmake", "xmake" }, { prompt = "选择工程构建系统（默认 CMake）" }, function(backend)
+        if not backend then return end
+        opts.build_system = backend
+        M.new_project(project_name, template_type, standard, root, opts)
+    end)
+end
+
 function M.new_project_interactive()
     local project_name = vim.fn.input("Project name: ")
     if project_name == "" then
@@ -692,7 +733,8 @@ function M.new_project_interactive()
                     enable_tests and (" + " .. (test_framework == 'gtest' and 'gtest' or 'QtTest')) or ""
                 ), vim.log.levels.INFO)
 
-                return M.new_project(project_name, template_type, cxx_standard, target_root, { enable_tests = enable_tests, test_framework = test_framework })
+                return choose_new_build_system(project_name, template_type, cxx_standard, target_root,
+                    { enable_tests = enable_tests, test_framework = test_framework })
             end)
         end)
     end)
@@ -761,7 +803,8 @@ function M.new_project_interactive_preset(project_name, template_type)
                     enable_tests and (" + " .. (test_framework == 'gtest' and 'gtest' or 'QtTest')) or ""
                 ), vim.log.levels.INFO)
 
-                return M.new_project(project_name, template_type, cxx_standard, target_root, { enable_tests = enable_tests, test_framework = test_framework })
+                return choose_new_build_system(project_name, template_type, cxx_standard, target_root,
+                    { enable_tests = enable_tests, test_framework = test_framework })
             end)
         end)
     end)
@@ -782,6 +825,43 @@ function M.add_module(module_name, module_type, parent_dir, opts)
     end
 
     parent_dir = parent_dir or vim.fn.getcwd()
+    local layout = require("qt-assistant.core.project_layout")
+    if layout.prompt_if_ambiguous(parent_dir, function() M.add_module(module_name, module_type, parent_dir, opts) end) then
+        return true
+    end
+    local backend = layout.backend(parent_dir)
+    local active = require("qt-assistant.core.build_manager").detect_build_system(parent_dir)
+    if backend and active ~= backend then
+        vim.notify("当前构建系统与工程的模块布局不同。请切回原构建系统后再修改模块。", vim.log.levels.WARN)
+        return false
+    end
+    if backend then
+        local path = parent_dir .. "/modules/" .. module_name
+        if not layout.valid_name(module_name) or vim.uv.fs_lstat(path) or module_type == "multi_project" then
+            vim.notify("模块名称无效、已存在或模块类型不受支持。", vim.log.levels.ERROR)
+            return false
+        end
+        local existing = layout.modules(parent_dir)
+        local settings = vim.tbl_extend("force", opts, { build_system = backend })
+        if backend == "xmake" and settings.enable_tests and settings.test_framework == "gtest"
+            and not layout.append(parent_dir .. "/buildscripts/dependencies.lua", 'add_requires("gtest")') then return false end
+        if not M.write_managed_module(path, module_type, module_name, "17", settings)
+            or not layout.register_module(parent_dir, module_name) then return false end
+        vim.notify("已创建模块 " .. module_name)
+        if #existing > 0 and vim.api.nvim_list_uis()[1]
+            and (module_type == "static_lib" or module_type == "shared_lib") then
+            vim.ui.select(existing, { prompt = "选择要链接新库的模块（可取消）" }, function(target)
+                if target and not layout.link(parent_dir, target, module_name) then
+                    vim.notify("无法登记模块依赖。", vim.log.levels.ERROR)
+                end
+            end)
+        end
+        return true
+    end
+    if active == "xmake" then
+        vim.notify("现有 Xmake 脚本需要手动选择注册位置。请在模块目录创建 xmake.lua，再在根脚本中 includes()。", vim.log.levels.WARN)
+        return false
+    end
 
     -- Check if this is a multi-module project
     local root_cmake = parent_dir .. "/CMakeLists.txt"
@@ -1070,6 +1150,7 @@ function M.add_module_interactive()
     vim.ui.select({ 'No tests', 'Qt Test', 'GoogleTest (gtest)' }, {
         prompt = 'Select test framework:'
     }, function(test_choice)
+        if not test_choice then return end
         local enable_tests = test_choice ~= 'No tests'
         local test_framework = nil
         if test_choice == 'Qt Test' then
@@ -1078,7 +1159,8 @@ function M.add_module_interactive()
             test_framework = 'gtest'
         end
 
-        return M.add_module(module_name, module_type, nil, { enable_tests = enable_tests, test_framework = test_framework })
+        local root = require("qt-assistant.core.config").get().project_root
+        return M.add_module(module_name, module_type, root, { enable_tests = enable_tests, test_framework = test_framework })
     end)
 end
 
@@ -1148,9 +1230,15 @@ function M.generate_xmake_content(template_type, project_name, cxx_standard, opt
     local body
     if is_lib then
         body = string.format([[
-    add_includedirs("include")
+    add_includedirs("include", {public = true})
     add_files("src/%s/*.cpp")
-    add_headerfiles("include/%s/*.h")]], project_name, project_name)
+    add_headerfiles("include/%s/*.h")
+    add_files("include/%s/*.h")]], project_name, project_name, project_name)
+        if kind == "static" then
+            body = body .. ("\n    add_defines(%q, {public = true})"):format(project_name:upper() .. "_STATIC")
+        else
+            body = body .. ("\n    add_defines(%q)"):format(project_name:upper() .. "_EXPORTS")
+        end
     elseif template_type == "quick_app" then
         body = [[
     add_includedirs("include")
@@ -1205,7 +1293,7 @@ target("%s_tests")
         end
     end
 
-    return string.format([[-- Generated by qt-assistant.nvim
+    local content = string.format([[-- Generated by qt-assistant.nvim
 add_rules("mode.debug", "mode.release", "mode.releasedbg", "mode.minsizerel")
 
 set_project("%s")
@@ -1221,6 +1309,10 @@ target("%s")
     end
 %s
 ]], project_name, cxx_standard, project_name, qt_rule, kind, body, tests)
+    if opts.build_system == "xmake" then
+        return "-- Generated by qt-assistant.nvim\n" .. content:match("(target%(.+)")
+    end
+    return content
 end
 
 return M
