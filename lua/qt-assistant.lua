@@ -84,7 +84,14 @@ function M.setup_keymaps()
 	map("n", prefix .. "o", function() M.open_project_interactive() end, { desc = "Open Qt Project" })
 	
 	-- UI Designer (rapid UI development)
-	map("n", prefix .. "d", function() M.open_designer() end, { desc = "Qt Designer" })
+	map("n", prefix .. "d", function()
+		local current_file = vim.fn.expand('%:p')
+		if current_file:match('%.ui$') then
+			M.open_designer(current_file)
+		else
+			M.open_designer()
+		end
+	end, { desc = "Qt Designer" })
 	map("n", prefix .. "u", function() M.create_new_ui_interactive() end, { desc = "New UI File" })
 	map("n", prefix .. "e", function() 
 		local current_file = vim.fn.expand('%:p')
