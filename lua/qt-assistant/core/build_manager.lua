@@ -74,7 +74,12 @@ function M.xmake_install_argv(xmake_path, project_root, prefix)
 end
 
 function M.xmake_run_argv(xmake_path, project_root)
-    return { xmake_path, "run", "-P", project_root, "-y" }
+    local args = { xmake_path, "run", "-P", project_root, "-y" }
+    local last = M._last_xmake
+    if last and last.root == project_root and last.run_target then
+        table.insert(args, last.run_target)
+    end
+    return args
 end
 
 function M.cmake_clean_argv(cmake_path, build_dir)
@@ -103,7 +108,7 @@ function M.build_project(build_type, opts)
         end
         
         local project_root = get_config().project_root
-        local build_dir = project_root .. "/build"
+        local build_dir = require("qt-assistant.core.project_layout").build_dir(project_root, build_system)
         
         -- Ensure build directory exists
         local file_manager = require('qt-assistant.core.file_manager')
@@ -140,7 +145,16 @@ local function get_export_root(project_root)
     return project_root .. "/" .. dir .. "/" .. project_name
 end
 
-local function run_qt_deploy_if_available(target_path, build_type)
+local function cmake_qt_bin(build)
+    local cache = build .. "/CMakeCache.txt"
+    if vim.fn.has("win32") == 0 or vim.fn.filereadable(cache) ~= 1 then return end
+    for _, line in ipairs(vim.fn.readfile(cache)) do
+        local prefix = line:match("^Qt[56]Core_DIR:[^=]+=(.+)/lib/cmake/Qt[56]Core/?$")
+        if prefix and vim.fn.isdirectory(prefix .. "/bin") == 1 then return prefix .. "/bin" end
+    end
+end
+
+local function run_qt_deploy_if_available(target_path, build_type, deployment, qt_bin)
     local system = require('qt-assistant.core.system')
     local cfg = get_config()
     if not (cfg.export and cfg.export.deploy_qt) then
@@ -166,7 +180,7 @@ local function run_qt_deploy_if_available(target_path, build_type)
         local function fallback_copy_adjacent_dlls(export_exe_path, bt)
             local file_manager = require('qt-assistant.core.file_manager')
             local project_root = get_config().project_root
-            local build_root = project_root .. '/build'
+            local build_root = require("qt-assistant.core.project_layout").build_dir(project_root, M.detect_build_system(project_root))
 
             local export_bin = vim.fn.fnamemodify(export_exe_path, ':h')
             if not export_bin or export_bin == '' then
@@ -223,7 +237,9 @@ local function run_qt_deploy_if_available(target_path, build_type)
             return false, 'no DLLs found in build bin directories'
         end
 
-        local windeployqt = system.find_qt_tool('windeployqt')
+        local windeployqt = deployment and deployment.tool
+            or (qt_bin and vim.fn.executable(qt_bin .. "/windeployqt.exe") == 1 and qt_bin .. "/windeployqt.exe")
+            or system.find_qt_tool('windeployqt')
         if not windeployqt then
             vim.notify("⚠️  windeployqt not found; skip Qt DLL deployment", vim.log.levels.WARN)
             return false
@@ -319,12 +335,15 @@ local function run_qt_deploy_if_available(target_path, build_type)
             local new_path = prepend_path(base_path, extra_paths)
             job_env.PATH = new_path
             job_env.Path = new_path
+            if deployment and deployment.vc then
+                job_env.VCINSTALLDIR = deployment.vc
+            end
         end
 
-        vim.fn.jobstart(args, {
+        local ok, job = pcall(vim.fn.jobstart, args, {
             cwd = target_dir,
             env = job_env,
-            on_stdout = function(_, data)
+            on_stdout = deployment and deployment.append or function(_, data)
                 if data and #data > 0 then
                     for _, line in ipairs(data) do
                         if line and line ~= '' and not line:match('^%s*$') then
@@ -336,7 +355,7 @@ local function run_qt_deploy_if_available(target_path, build_type)
                     end
                 end
             end,
-            on_stderr = function(_, data)
+            on_stderr = deployment and deployment.append or function(_, data)
                 if data and #data > 0 then
                     for _, line in ipairs(data) do
                         if line and line ~= '' and not line:match('^%s*$') then
@@ -349,6 +368,7 @@ local function run_qt_deploy_if_available(target_path, build_type)
             end,
             on_exit = function(_, code)
                 vim.schedule(function()
+                    if deployment then return deployment.done(code) end
                     if code == 0 then
                         vim.notify("✅ windeployqt completed", vim.log.levels.INFO)
                     else
@@ -361,6 +381,10 @@ local function run_qt_deploy_if_available(target_path, build_type)
                 end)
             end,
         })
+        if not ok or job <= 0 then
+            vim.notify("Cannot start windeployqt: " .. tostring(job), vim.log.levels.ERROR)
+            return false
+        end
         return true
     end
 
@@ -507,20 +531,20 @@ local function export_after_cmake_build(project_root, build_dir, build_type, out
                     end
                 end
                 if main_target and (file_manager.file_exists(main_target) or vim.fn.isdirectory(main_target) == 1) then
-                    run_qt_deploy_if_available(main_target, build_type)
+                    run_qt_deploy_if_available(main_target, build_type, nil, cmake_qt_bin(build_dir))
                 end
 
                 if cfg.export.include_tests then
                     local tests_target = resolve_executable(project_name .. '_tests')
                     if tests_target then
-                        run_qt_deploy_if_available(tests_target, build_type)
+                        run_qt_deploy_if_available(tests_target, build_type, nil, cmake_qt_bin(build_dir))
                     end
                 end
 
                 if cfg.export.include_demo then
                     local demo_target = resolve_executable(project_name .. '_demo')
                     if demo_target then
-                        run_qt_deploy_if_available(demo_target, build_type)
+                        run_qt_deploy_if_available(demo_target, build_type, nil, cmake_qt_bin(build_dir))
                     end
                 end
             end)
@@ -563,7 +587,7 @@ function M.install_project(prefix)
             return
         end
 
-        local build_dir = project_root .. "/build"
+        local build_dir = require("qt-assistant.core.project_layout").build_dir(project_root, build_system)
         if vim.fn.isdirectory(build_dir) ~= 1 then
             vim.notify("❌ Build directory not found. Please run :QtBuild first.", vim.log.levels.ERROR)
             return
@@ -618,7 +642,7 @@ function M.package_project()
     vim.schedule(function()
         local build_system = M.detect_build_system()
         local project_root = get_config().project_root
-        local build_dir = project_root .. "/build"
+        local build_dir = require("qt-assistant.core.project_layout").build_dir(project_root, build_system)
         if vim.fn.isdirectory(build_dir) ~= 1 then
             vim.notify("❌ Build directory not found. Please run :QtBuild first.", vim.log.levels.ERROR)
             return
@@ -848,7 +872,7 @@ local function vs_recovery(log, context)
     if not context or not log:find("STL1000", 1, true) then
         return false
     end
-    local expected = vim.fs.normalize(vim.fs.joinpath(context.project_root, "build"))
+    local expected = vim.fs.normalize(require("qt-assistant.core.project_layout").build_dir(context.project_root, "cmake"))
     if vim.fs.normalize(context.build_dir) ~= expected then
         return false
     end
@@ -871,21 +895,16 @@ local function open_build_output(context)
     local buffer = vim.api.nvim_create_buf(false, true)
     vim.bo[buffer].bufhidden = "wipe"
     local window = vim.api.nvim_open_win(buffer, false, {
-        relative = "editor",
-        anchor = "SW",
-        row = vim.o.lines - vim.o.cmdheight - 1,
-        col = 0,
-        width = math.max(1, vim.o.columns - 2),
-        height = math.max(1, math.min(14, vim.o.lines - vim.o.cmdheight - 4)),
+        split = "below",
+        win = -1,
+        height = math.max(1, math.min(14, math.floor(vim.o.lines / 3))),
         style = "minimal",
-        border = "rounded",
-        title = " Qt Build ",
     })
     local channel = vim.api.nvim_open_term(buffer, {})
     vim.bo[buffer].scrollback = 10000
     vim.keymap.set({ "n", "t" }, "<Esc>", function()
-        if vim.api.nvim_win_is_valid(window) then
-            vim.api.nvim_win_close(window, true)
+        if vim.api.nvim_win_is_valid(window) and vim.api.nvim_win_get_buf(window) == buffer then
+            pcall(vim.api.nvim_win_close, window, true)
         end
     end, { buffer = buffer })
 
@@ -900,8 +919,8 @@ local function open_build_output(context)
     end
 
     local function close()
-        if vim.api.nvim_win_is_valid(window) then
-            vim.api.nvim_win_close(window, true)
+        if vim.api.nvim_win_is_valid(window) and vim.api.nvim_win_get_buf(window) == buffer then
+            pcall(vim.api.nvim_win_close, window, true)
         end
     end
 
@@ -969,6 +988,10 @@ build_with_cmake_async = function(project_root, build_dir, build_type, opts, con
         return
     end
     
+    local database = require("qt-assistant.core.cmake_database")
+    local prepared, query_err = pcall(database.prepare, build_dir)
+    if not prepared then vim.notify(tostring(query_err), vim.log.levels.WARN) end
+
     -- Configure step
     local configure_cmd = {
         cmake_path, 
@@ -1002,6 +1025,10 @@ build_with_cmake_async = function(project_root, build_dir, build_type, opts, con
             vim.schedule(function()
                 if exit_code == 0 then
                     vim.notify("✅ CMake configure completed", vim.log.levels.INFO)
+                    local ok, err = pcall(database.publish, project_root, build_dir, build_type)
+                    if not ok then
+                        vim.notify("CMake 未能更新 compile_commands.json：" .. tostring(err), vim.log.levels.WARN)
+                    end
                     M.start_cmake_build(cmake_path, project_root, build_dir, build_type, opts, output)
                 else
                     output.fail("CMake 配置", exit_code)
@@ -1171,36 +1198,28 @@ function M.start_make_build(project_root, build_dir, opts, output)
     }, output)
 end
 
-local function run_in_terminal(argv)
-    local rendered = table.concat(vim.tbl_map(vim.fn.shellescape, argv), " ")
-    vim.cmd("split")
-    vim.cmd("terminal " .. rendered)
-end
-
 -- Run project (async)
 function M.run_project()
     vim.schedule(function()
         local project_root = get_config().project_root
         local system = require('qt-assistant.core.system')
         local build_system = M.detect_build_system()
-        if build_system == "xmake" then
-            local xmake_path = system.find_executable("xmake")
-            if not xmake_path then
-                vim.notify("❌ xmake not found. Install it from https://xmake.io", vim.log.levels.ERROR)
-                return
+        local output = require("qt-assistant.core.run_output")
+        local exe = M.find_project_executable(M._last_build_type)
+        if output.is_gui(exe) then
+            local last = M._last_xmake
+            local paths = build_system == "xmake" and last and last.root == project_root and last.exe == exe and last.dirs
+            if build_system == "cmake" then
+                paths = cmake_qt_bin(require("qt-assistant.core.project_layout").build_dir(project_root, build_system))
             end
-            vim.notify("▶️  Running via xmake", vim.log.levels.INFO)
-            vim.cmd("new")
-            vim.fn.jobstart(M.xmake_run_argv(xmake_path, project_root), { cwd = project_root, term = true })
-            return
+            return output.start({exe}, project_root, true, paths)
         end
-
-        local exe_path = M.find_project_executable(M._last_build_type)
-        if exe_path then
-            vim.notify("▶️  Running: " .. vim.fn.fnamemodify(exe_path, ":t"), vim.log.levels.INFO)
-            run_in_terminal({ exe_path })
-            return
+        if build_system == "xmake" then
+            local xmake = system.find_executable("xmake")
+            if not xmake then return vim.notify("xmake not found", vim.log.levels.ERROR) end
+            return output.start(M.xmake_run_argv(xmake,project_root),project_root,false)
         end
+        if exe then return output.start({exe},project_root,false) end
 
         vim.notify("❌ Executable not found. Please build the project first.", vim.log.levels.ERROR)
     end)
@@ -1239,10 +1258,15 @@ function M.find_project_executable(build_type)
     end
 
     local exe_suffix = system.get_os() == "windows" and ".exe" or ""
-    local build_dir = root .. "/build"
+    local backend = M.detect_build_system(root)
+    local build_dir = require("qt-assistant.core.project_layout").build_dir(root, backend)
     local mode = M.xmake_mode(build_type or M._last_build_type)
+    local last = M._last_xmake
+    if backend == "xmake" and last and last.root == root and last.mode == mode and vim.fn.filereadable(last.exe) == 1 then
+        return last.exe
+    end
     local os_dir = ({ windows = "windows", macos = "macosx", linux = "linux" })[system.get_os()] or "linux"
-    local archs = { "x86_64", "arm64", "i386", "aarch64", "x64" }
+    local archs = { "x86_64", "arm64", "i386", "aarch64", "x64", "x86" }
     local modes = { mode, "debug", "release", "releasedbg" }
 
     local function exists(path)
@@ -1256,15 +1280,17 @@ function M.find_project_executable(build_type)
             local exe = name .. exe_suffix
             local candidates = {
                 build_dir .. "/" .. exe,
+                build_dir .. "/" .. (mode == "debug" and "Debug" or "Release") .. "/" .. exe,
                 build_dir .. "/Debug/" .. exe,
                 build_dir .. "/Release/" .. exe,
                 build_dir .. "/RelWithDebInfo/" .. exe,
                 build_dir .. "/bin/" .. exe,
+                build_dir .. "/bin/" .. (mode == "debug" and "Debug" or "Release") .. "/" .. exe,
                 build_dir .. "/bin/Debug/" .. exe,
                 build_dir .. "/bin/Release/" .. exe,
             }
-            for _, arch in ipairs(archs) do
-                for _, m in ipairs(modes) do
+            for _, m in ipairs(modes) do
+                for _, arch in ipairs(archs) do
                     table.insert(candidates, string.format("%s/%s/%s/%s/%s", build_dir, os_dir, arch, m, exe))
                 end
             end
@@ -1286,6 +1312,118 @@ function M.find_project_executable(build_type)
     return nil
 end
 
+-- Ask XMake for the configured targets, including modules and custom output paths.
+local function deploy_xmake_outputs(xmake, root, output, finish)
+    local cfg = get_config().export
+    if require("qt-assistant.core.system").get_os() ~= "windows" or not (cfg and cfg.deploy_qt) then
+        return finish(0)
+    end
+    local query = [[
+        import("core.project.config")
+        config.load()
+        import("core.project.project")
+        import("private.action.run.runenvs")
+        local vc = ""
+        if config.get("vs") then
+            import("detect.sdks.find_vstudio")
+            local vs = find_vstudio()[config.get("vs")]
+            local vars = vs and vs.vcvarsall[config.arch()]
+            vc = vars and vars.VCInstallDir or ""
+        end
+        for _, t in pairs(project.targets()) do
+            if t:is_default() and t:kind() == "binary" then
+                local add, set = runenvs.make(t)
+                print("QTEXE|" .. path.absolute(t:targetfile()) .. "|" .. (config.mode() or "") .. "|" .. (config.get("qt") or "") .. "|" .. vc .. "|" .. t:name() .. "|" .. path.joinenv(set.PATH or add.PATH or {}))
+            end
+        end
+    ]]
+    local targets = {}
+    local function deploy(index)
+        local target = targets[index]
+        if not target then
+            local primary = targets[1]
+            if primary then
+                local modes = { debug = "Debug", release = "Release", releasedbg = "RelWithDebInfo", minsizerel = "MinSizeRel" }
+                M._last_build_type = modes[primary.mode] or primary.mode
+                M._last_xmake = { root = root, mode = primary.mode, exe = primary.exe, dirs = primary.dirs }
+                if #targets > 1 and primary.name:lower() == vim.fn.fnamemodify(root, ":t"):lower() then
+                    M._last_xmake.run_target = primary.name
+                end
+            else
+                M._last_xmake = nil
+            end
+            return finish(0)
+        end
+        output.append(nil, { "Deploying Qt: " .. target.exe, "" })
+        local started = run_qt_deploy_if_available(target.exe, target.mode, {
+            tool = target.tool,
+            vc = target.vc,
+            append = output.append,
+            done = function(code)
+                if code ~= 0 then return finish(code) end
+                require("qt-assistant.core.deploy_dlls")(target, root, output, function(status)
+                    if status ~= 0 then return finish(status) end
+                    deploy(index + 1)
+                end)
+            end,
+        })
+        if not started then finish(-1) end
+    end
+    local function collect(_, data)
+        for _, line in ipairs(data or {}) do
+            local exe, mode, qt, vc, name, dirs = line:gsub("%s+$", ""):match("^QTEXE|([^|]+)|([^|]*)|([^|]*)|([^|]*)|([^|]+)|(.*)$")
+            if exe and exe:lower():match("%.exe$") then
+                local tool = qt ~= "" and vim.fs.joinpath(qt, "bin", "windeployqt.exe") or nil
+                table.insert(targets, { exe = exe, mode = mode, name = name, dirs = dirs, tool = tool, vc = vc ~= "" and vc or nil })
+            elseif line ~= "" then
+                output.append(nil, { line, "" })
+            end
+        end
+    end
+    start_logged_job({ xmake, "lua", "-c", query }, {
+        cwd = root,
+        stdout_buffered = true,
+        on_exit = function(_, code)
+            vim.schedule(function()
+                if code ~= 0 then return finish(code) end
+                local project = vim.fn.fnamemodify(root, ":t"):lower()
+                table.sort(targets, function(a, b)
+                    local x, y = a.name:lower(), b.name:lower()
+                    if x == y then return a.exe < b.exe end
+                    return x == project or (y ~= project and x < y)
+                end)
+                deploy(1)
+            end)
+        end,
+    }, { append = collect })
+end
+
+-- Export after uic/moc have produced the generated headers. Keep this independent
+-- of runtime deployment so clangd works for libraries and non-Windows builds too.
+local function export_xmake_database(xmake, root, output, done)
+    local db = vim.fs.joinpath(root, "compile_commands.json")
+    local function finish(ok)
+        if not ok then
+            vim.notify("XMake 未能刷新 compile_commands.json，请查看构建输出", vim.log.levels.WARN)
+        end
+        done(ok)
+    end
+    local stat = vim.uv.fs_lstat(db)
+    if stat and stat.type ~= "file" then
+        output.append(nil, { "Skipping non-regular file: " .. db, "" })
+        return finish(false)
+    end
+    output.append(nil, { "Exporting " .. db, "" })
+    start_logged_job({ xmake, "project", "-k", "compile_commands", "--lsp=clangd" }, {
+        cwd = root,
+        on_exit = function(_, code)
+            vim.schedule(function()
+                finish(code == 0 and vim.fn.getfsize(db) > 2)
+            end)
+        end,
+    }, output)
+end
+
 function M.build_with_xmake_async(project_root, build_type, opts)
     opts = opts or {}
     local system = require('qt-assistant.core.system')
@@ -1300,6 +1438,7 @@ function M.build_with_xmake_async(project_root, build_type, opts)
         return
     end
 
+    M._last_xmake = nil
     local cmd = M.xmake_build_argv(xmake_path, project_root)
     vim.notify("⚙️  Building with xmake using the project's configured mode...", vim.log.levels.INFO)
     local output = open_build_output()
@@ -1308,11 +1447,19 @@ function M.build_with_xmake_async(project_root, build_type, opts)
         on_exit = function(_, exit_code)
             vim.schedule(function()
                 if exit_code == 0 then
-                    output.close()
-                    vim.notify("🎉 Build completed successfully!", vim.log.levels.INFO)
-                    if opts.on_success then
-                        opts.on_success()
-                    end
+                    export_xmake_database(xmake_path, project_root, output, function(exported)
+                        deploy_xmake_outputs(xmake_path, project_root, output, function(code)
+                            if code ~= 0 then
+                                output.append(nil, { "", "Build succeeded, runtime deployment failed.", "" })
+                                vim.notify("Build succeeded, runtime deployment failed. See build output.", vim.log.levels.ERROR)
+                                if opts.on_failure then opts.on_failure(code) end
+                                return
+                            end
+                            if exported then output.close() end
+                            vim.notify("Build completed successfully!", vim.log.levels.INFO)
+                            if opts.on_success then opts.on_success() end
+                        end)
+                    end)
                 else
                     output.fail("xmake 构建", exit_code)
                     if opts.on_failure then
@@ -1329,7 +1476,7 @@ function M.clean_project()
         local system = require('qt-assistant.core.system')
         local build_system = M.detect_build_system()
         local project_root = get_config().project_root
-        local build_dir = project_root .. "/build"
+        local build_dir = require("qt-assistant.core.project_layout").build_dir(project_root, build_system)
         if not build_system then
             vim.notify("❌ No build system detected (CMakeLists.txt, *.pro, or xmake.lua)", vim.log.levels.ERROR)
             return
@@ -1399,7 +1546,7 @@ function M.show_build_status()
         "Project: " .. project_root,
         "Build system: " .. build_system,
         "Last build type: " .. tostring(M._last_build_type or "n/a"),
-        "Build directory: " .. project_root .. "/build",
+        "Build directory: " .. require("qt-assistant.core.project_layout").build_dir(project_root, build_system),
         "Executable: " .. (exe or "not found"),
     }
     require("qt-assistant.ui").show_info_window(lines)

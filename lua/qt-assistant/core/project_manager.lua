@@ -368,9 +368,11 @@ function M.new_project(project_name, template_type, cxx_standard, root_dir, opts
         if not layout.initialize(project_path, project_name, opts.build_system, cxx_standard,
             opts.enable_tests, opts.enable_tests and opts.test_framework == "gtest") then return false end
         if template_type ~= "multi_project" then
-            local module_path = project_path .. "/modules/" .. project_name
+            local app = project_templates[template_type].type == "executable"
+            local module_path = project_path .. (app and "/app" or "/modules/" .. project_name)
+            if app then file_manager.ensure_directory_exists(project_path .. "/modules") end
             if not M.write_managed_module(module_path, template_type, project_name, cxx_standard, opts)
-                or not layout.register_module(project_path, project_name) then return false end
+                or not layout.register_module(project_path, project_name, app) then return false end
         end
     else
         M.create_project_structure(project_path, template_type, opts)
@@ -836,8 +838,10 @@ function M.add_module(module_name, module_type, parent_dir, opts)
         return false
     end
     if backend then
-        local path = parent_dir .. "/modules/" .. module_name
-        if not layout.valid_name(module_name) or vim.uv.fs_lstat(path) or module_type == "multi_project" then
+        local app = template.type == "executable" and not layout.app_name(parent_dir)
+        local path = parent_dir .. (app and "/app" or "/modules/" .. module_name)
+        if not layout.valid_name(module_name) or vim.tbl_contains(layout.modules(parent_dir), module_name)
+            or vim.uv.fs_lstat(path) or module_type == "multi_project" then
             vim.notify("模块名称无效、已存在或模块类型不受支持。", vim.log.levels.ERROR)
             return false
         end
@@ -846,7 +850,7 @@ function M.add_module(module_name, module_type, parent_dir, opts)
         if backend == "xmake" and settings.enable_tests and settings.test_framework == "gtest"
             and not layout.append(parent_dir .. "/buildscripts/dependencies.lua", 'add_requires("gtest")') then return false end
         if not M.write_managed_module(path, module_type, module_name, "17", settings)
-            or not layout.register_module(parent_dir, module_name) then return false end
+            or not layout.register_module(parent_dir, module_name, app) then return false end
         vim.notify("已创建模块 " .. module_name)
         if #existing > 0 and vim.api.nvim_list_uis()[1]
             and (module_type == "static_lib" or module_type == "shared_lib") then
@@ -1250,6 +1254,7 @@ function M.generate_xmake_content(template_type, project_name, cxx_standard, opt
     add_includedirs("include")
     add_files("src/*.cpp")
     add_headerfiles("include/*.h")
+    add_files("include/*.h")
     add_files("ui/*.ui")]]
     else
         body = [[
@@ -1287,7 +1292,8 @@ target("%s_tests")
     add_rules("qt.console")
     set_kind("binary")
     add_includedirs("include")
-    add_files("tests/test_basic.cpp", "src/calculator.cpp")
+    add_files("tests/test_basic.cpp", {rules = "qt.moc"})
+    add_files("src/calculator.cpp")
     add_frameworks("QtCore", "QtTest")
 ]], project_name)
         end

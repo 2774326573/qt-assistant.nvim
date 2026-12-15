@@ -99,13 +99,13 @@ end, {
     end
 })
 
-vim.api.nvim_create_user_command('QtSelectBuildSystem', function()
+vim.api.nvim_create_user_command('QtSelectBuildSystem', function(opts)
     if not ensure_loaded() then return end
     local root = require('qt-assistant.core.config').get().project_root
     require('qt-assistant.core.project_layout').choose_backend(root, function(backend)
         vim.notify("当前工程使用 " .. backend)
-    end)
-end, { desc = 'Choose the build system for a dual-build project' })
+    end, opts.args)
+end, { nargs = '?', complete = function() return { 'cmake', 'xmake' } end, desc = 'Choose the build system for a dual-build project' })
 
 vim.api.nvim_create_user_command('QtOpenProject', function(opts)
     if not ensure_loaded() then return end
@@ -164,6 +164,10 @@ end, {
 })
 
 -- ==================== UI Designer Commands (PRD Core) ====================
+
+vim.api.nvim_create_user_command('QtConnect', function(opts)
+    require('qt-assistant.core.connections').pick(opts.args)
+end, { nargs = '?', desc = 'Bind a Qt signal to a slot' })
 
 vim.api.nvim_create_user_command('QtNewUi', function(opts)
     if not ensure_loaded() then return end
@@ -247,6 +251,10 @@ vim.api.nvim_create_user_command('QtBuild', function()
     if not ensure_loaded() then return end
     require('qt-assistant').build_project()
 end, { desc = 'Build Qt project' })
+
+vim.api.nvim_create_user_command('QtOutput', function()
+    require('qt-assistant.core.run_output').show()
+end, { desc = 'Show recent Qt output' })
 
 vim.api.nvim_create_user_command('QtRun', function()
     if not ensure_loaded() then return end

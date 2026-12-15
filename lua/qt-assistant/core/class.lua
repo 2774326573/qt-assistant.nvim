@@ -34,7 +34,7 @@ function M.create_qt_class(class_name, class_type, options)
         if not module or not vim.tbl_contains(modules, module) then
             return false, "请先选择有效的所属模块。"
         end
-        options = vim.tbl_extend("force", options, { module = module, module_root = root .. "/modules/" .. module })
+        options = vim.tbl_extend("force", options, { module = module, module_root = layout.target_dir(root, module) })
         if options.custom_dir and not vim.fs.relpath(options.module_root, options.custom_dir) then
             return false, "生成目录必须位于选中的模块内。"
         end

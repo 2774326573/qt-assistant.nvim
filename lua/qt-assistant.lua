@@ -92,6 +92,7 @@ function M.setup_keymaps()
 			M.open_designer()
 		end
 	end, { desc = "Qt Designer" })
+	map("n", prefix .. "s", function() require("qt-assistant.core.connections").pick() end, { desc = "Qt 信号槽绑定" })
 	map("n", prefix .. "u", function() M.create_new_ui_interactive() end, { desc = "New UI File" })
 	map("n", prefix .. "e", function() 
 		local current_file = vim.fn.expand('%:p')
@@ -109,6 +110,7 @@ function M.setup_keymaps()
 	
 	-- Build system (fast build & run)
 	map("n", prefix .. "b", function() M.build_project() end, { desc = "Build Project" })
+	map("n", prefix .. "l", function() require("qt-assistant.core.run_output").show() end, { desc = "Qt 运行输出" })
 	map("n", prefix .. "r", function() M.run_project() end, { desc = "Run Project" })
 	if preset == 'full' then
 		-- Quick build+run is convenient but <leader>qq is commonly mapped to quit; avoid conflicts.
@@ -372,7 +374,7 @@ function M.create_new_ui_interactive()
 			return
 		end
 
-		local default_dir = vim.fs.normalize(require('qt-assistant.core.config').get().project_root .. "/ui")
+		local default_dir = require("qt-assistant.core.project_layout").ui_dir(M.get_config().project_root)
 		vim.ui.input({
 			prompt = 'Target directory for UI file:',
 			default = default_dir,
@@ -504,8 +506,7 @@ function M.create_class_from_ui(ui_file, class_name)
 	local backend = layout.backend(project_root)
 	local module
 	if backend then
-		local relative = vim.fs.relpath(project_root, vim.fn.fnamemodify(ui_file_path, ":p"))
-		module = relative and relative:gsub("\\", "/"):match("^modules/([^/]+)/")
+		module = layout.target_for_file(project_root, vim.fn.fnamemodify(ui_file_path, ":p"))
 		if not module or not vim.tbl_contains(layout.modules(project_root), module) then
 			vim.notify("请在所属模块目录中打开 .ui 文件。", vim.log.levels.ERROR)
 			return false
@@ -756,8 +757,10 @@ local qt_help_default_descriptions = {
     ['Qt Assistant'] = true, ['Qt Docs (offline, <cword>)'] = true,
     ['New Qt Project (Interactive)'] = true, ['New Qt Project (Quick C++17)'] = true,
     ['Open Qt Project'] = true, ['Qt Designer'] = true,
+    ['Qt 信号槽绑定'] = true,
     ['New UI File'] = true, ['Edit Current/Select UI'] = true,
     ['Create Qt Class'] = true, ['Create Class from Current UI'] = true,
+    ['Qt 运行输出'] = true,
     ['Build Project'] = true, ['Run Project'] = true,
     ['Quick Build & Run'] = true,
     ['Build with C++11'] = true, ['Build with C++14'] = true,
@@ -831,10 +834,12 @@ function M.show_help()
 		"  :QtOpenProject [path]        - Open Qt project",
 		"",
 		"Multi-Module Projects:",
+		"  :QtSelectBuildSystem [cmake|xmake] - Switch build system",
 		"  :QtAddModule <name> <type>   - Add module to project",
 		"  :QtAddModule                 - Interactive module creation",
 		"",
 		"UI Designer (PRD Core Features):",
+		"  :QtConnect [widget]         - Bind signal to slot",
 		"  :QtNewUi <filename>          - Create new UI file",
 		"  :QtEditUi [filename]         - Edit existing UI file",
 		"  :QtDesigner [file]           - Open Qt Designer",
@@ -845,6 +850,7 @@ function M.show_help()
 		"",
 		"Build System (CMake, qmake, or xmake):",
 		"  :QtBuild                     - Build project",
+		"  :QtOutput                    - Show recent Qt output",
 		"  :QtRun                       - Run project",
 		"  :QtClean                     - Clean project",
 		"  :QtInstall [prefix]           - Install (CMake or xmake)",

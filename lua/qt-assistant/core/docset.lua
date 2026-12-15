@@ -492,7 +492,10 @@ end
 
 --- Interactive: search + pick + open.
 function M.show(term)
-    term = (term and term ~= "" and term) or vim.fn.expand("<cword>")
+    if not term or term == "" then
+        local ok, word = pcall(vim.fn.expand, "<cword>")
+        term = ok and word or ""
+    end
     term = vim.fn.trim(tostring(term))
     if term == "" then
         vim.notify("Qt助手: 请提供要查询的符号, 例如 :QtDocs QString::arg", vim.log.levels.WARN)

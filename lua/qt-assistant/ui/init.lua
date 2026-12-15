@@ -88,6 +88,7 @@ function M.show_main_interface()
         "UI & Classes:",
         "  d - Open Qt Designer",
         "  u - Create New UI File",
+        "  k - Bind Signal to Slot",
         "  c - Create Qt Class",
         "",
         "Configuration:",
@@ -132,6 +133,10 @@ function M.show_main_interface()
         ['<Esc>'] = function() vim.api.nvim_win_close(win, true) end,
         
         -- 项目管理
+        ['k'] = function()
+            vim.api.nvim_win_close(win, true)
+            vim.cmd('QtConnect')
+        end,
         ['p'] = function()
             vim.api.nvim_win_close(win, true)
             require('qt-assistant.core.project_manager').new_project_interactive()
@@ -499,7 +504,7 @@ function M.create_class_with_options(class_name, class_type, options)
         return layout.choose_module(root, function(module)
             if module then
                 M.create_class_with_options(class_name, class_type, vim.tbl_extend("force", options, {
-                    module = module, module_root = root .. "/modules/" .. module,
+                    module = module, module_root = layout.target_dir(root, module),
                 }))
             end
         end)

@@ -75,6 +75,7 @@ local COMMAND_TARGETS = {
         { 'qt-assistant.core.project_manager', 'add_module_interactive' },
         { 'qt-assistant.core.project_manager', 'get_available_module_types' },
     },
+    QtConnect = { { 'qt-assistant.core.connections', 'pick' } },
     QtNewUi = {
         { 'qt-assistant', 'create_new_ui' },
         { 'qt-assistant', 'create_new_ui_interactive' },
@@ -91,6 +92,7 @@ local COMMAND_TARGETS = {
         { 'qt-assistant', 'create_class_interactive' },
     },
     QtBuild = { { 'qt-assistant', 'build_project' }, { 'qt-assistant.core.build_manager', 'build_project' } },
+    QtOutput = { { 'qt-assistant.core.run_output', 'show' } },
     QtRun = { { 'qt-assistant', 'run_project' }, { 'qt-assistant.core.build_manager', 'run_project' } },
     QtClean = { { 'qt-assistant', 'clean_project' }, { 'qt-assistant.core.build_manager', 'clean_project' } },
     QtInstall = { { 'qt-assistant', 'install_project' }, { 'qt-assistant.core.build_manager', 'install_project' } },
@@ -408,6 +410,124 @@ check('xmake build, clean, install, and run argv', function()
     eq(table.concat(build_manager.cmake_clean_argv('cmake', '/work/demo/build'), ' '), 'cmake --build /work/demo/build --target clean')
 end)
 
+check('dual project switches executable and build tree without reusing the other backend', function()
+    local root = vim.fs.normalize(temp_dir('switch-project'))
+    local layout = require('qt-assistant.core.project_layout')
+    local bm = require('qt-assistant.core.build_manager')
+    local name = vim.fs.basename(root)
+    local exe = name .. (vim.fn.has('win32') == 1 and '.exe' or '')
+    write_file(root .. '/xmake.lua', {'includes("app/xmake.lua")'})
+    write_file(root .. '/CMakeLists.txt', {'add_subdirectory(app)'})
+    write_file(root .. '/app/CMakeLists.txt', {'add_executable(Demo main.cpp)'})
+    write_file(root .. '/app/xmake.lua', {'target("Demo")'})
+    write_file(root .. '/buildscripts/dependencies.lua', {'-- packages'})
+    write_file(root .. '/cmake/dependencies.cmake', {'# packages'})
+    write_file(root .. '/build/' .. exe, {'xmake'})
+    write_file(root .. '/out/cmake/bin/Release/' .. exe, {'cmake'})
+    require('qt-assistant.core.config').setup({project_root=root, build_system='auto'})
+    local original, saved = layout.preference, bm._last_xmake
+    bm._last_xmake = {root=root, mode='release', exe=root .. '/build/' .. exe}
+    local ok, err = pcall(function()
+        for _, backend in ipairs({'xmake','cmake','xmake'}) do
+            layout.preference = function() return backend end
+            eq(layout.backend(root),backend)
+            eq(layout.app_name(root),'Demo')
+            eq(bm.detect_build_system(root),backend)
+            local dir = backend=='cmake' and '/out/cmake/bin/Release/' or '/build/'
+            eq(bm.find_project_executable('Release'),root .. dir .. exe)
+        end
+    end)
+    layout.preference, bm._last_xmake = original, saved
+    if not ok then error(err) end
+end)
+
+check('managed app and library targets retain their names and legacy modules still resolve', function()
+    local layout = require('qt-assistant.core.project_layout')
+    local manager = require('qt-assistant.core.project_manager')
+    for _, backend in ipairs({'cmake','xmake'}) do
+        local dir = vim.fs.normalize(temp_dir('app-' .. backend))
+        local root = dir .. '/WindowDemo'
+        require('qt-assistant.core.config').setup({project_root=root,build_system=backend})
+        local opts = {build_system=backend,enable_tests=false}
+        truthy(manager.new_project('WindowDemo','widget_app','17',dir,opts))
+        eq(layout.app_name(root),'WindowDemo')
+        eq(layout.project_root(root .. '/app'),root)
+        eq(layout.target_dir(root,'WindowDemo'),root .. '/app')
+        eq(layout.target_for_file(root,root .. '/app/ui/mainwindow.ui'),'WindowDemo')
+        eq(layout.ui_dir(root),root .. '/app/ui')
+        eq(vim.fn.filereadable(root .. '/app/src/main.cpp'),1)
+        eq(vim.fn.isdirectory(root .. '/modules/WindowDemo'),0)
+        local manifest = backend == 'cmake' and '/CMakeLists.txt' or '/xmake.lua'
+        local text = table.concat(vim.fn.readfile(root .. manifest),'\n')
+        truthy(text:find(backend=='cmake' and 'add_subdirectory(app)' or 'includes("app/xmake.lua")',1,true))
+        truthy(manager.add_module('core','static_lib',root,opts))
+        eq(layout.project_root(root .. '/modules/core'),root)
+        eq(layout.target_dir(root,'core'),root .. '/modules/core')
+        eq(#layout.modules(root),2)
+        truthy(layout.link(root,'WindowDemo','core'))
+        truthy(layout.add_dependency(root,'WindowDemo','fmt','fmt::fmt'))
+        truthy(table.concat(vim.fn.readfile(root .. '/app' .. manifest),'\n'):find('fmt',1,true))
+        local old = dir .. '/legacy'
+        vim.fn.mkdir(old .. '/modules/OldApp','p')
+        truthy(layout.initialize(old,'OldApp',backend,'17',false,false))
+        write_file(old .. '/modules/OldApp' .. manifest, {' '})
+        eq(layout.modules(old)[1],'OldApp')
+        eq(layout.target_dir(old,'OldApp'),old .. '/modules/OldApp')
+    end
+end)
+
+check('Qt output auto-hides only on success and remains available for review', function()
+    local output = require('qt-assistant.core.run_output')
+    local original, notify = vim.fn.jobstart, vim.notify
+    local win = vim.api.nvim_get_current_win()
+    local job
+    vim.fn.jobstart = function(_, opts) job = opts; return 1 end
+    vim.notify = function() end
+    local ok, err = pcall(function()
+        for _, code in ipairs({0,7}) do
+            output.start({'sample.exe'}, vim.fn.getcwd(), true)
+            eq(job.env.QT_FORCE_STDERR_LOGGING, '1')
+            job.on_stderr(1, {'sample debug text', ''})
+            job.on_stdout(1, {'sample stdout', ''})
+            job.on_exit(1, code)
+            vim.wait(80)
+            eq(#vim.api.nvim_list_wins(), code == 0 and 1 or 2)
+            output.show()
+            local log = table.concat(vim.api.nvim_buf_get_lines(0,0,-1,false), ' ')
+            truthy(log:find('sample debug text',1,true))
+            truthy(log:find('sample stdout',1,true))
+            vim.cmd('close')
+            eq(vim.api.nvim_get_current_win(), win)
+        end
+    end)
+    vim.fn.jobstart, vim.notify = original, notify
+    if not ok then error(err) end
+end)
+
+check('CMake publishes the selected VS configuration and refreshes native Ninja commands', function()
+    local db = require('qt-assistant.core.cmake_database')
+    local root = temp_dir('cmake database')
+    local build = root .. '/build'
+    db.prepare(build)
+    local reply = build .. '/.cmake/api/v1/reply/'
+    vim.fn.mkdir(reply, 'p')
+    local function put(name, obj) write_file(reply .. name, {vim.json.encode(obj)}) end
+    write_file(build .. '/CMakeCache.txt', {'CMAKE_GENERATOR:INTERNAL=Visual Studio 17 2022'})
+    put('index-1.json', {reply={['client-qt-assistant']={['codemodel-v2']={jsonFile='model.json'}}}})
+    put('model.json', {configurations={{name='Debug',targets={}}, {name='Release',targets={{jsonFile='app.json'}}}}})
+    put('app.json', {paths={build='modules/demo'}, sources={{path='modules/demo/main.cpp'}},
+        compileGroups={{language='CXX',sourceIndexes={0},defines={{define='NDEBUG'}},includes={{path='Qt Widgets'}}}}})
+    db.publish(root,build,'Release')
+    local file = root .. '/compile_commands.json'
+    local command = vim.json.decode(vim.fn.readfile(file)[1])[1].command
+    truthy(command:find('NDEBUG',1,true) and command:find('Qt Widgets',1,true))
+    write_file(build .. '/CMakeCache.txt', {'CMAKE_GENERATOR:INTERNAL=Ninja'})
+    local native = '[{"file":"main.cpp","command":"clang++ -c main.cpp","directory":"."}]'
+    write_file(build .. '/compile_commands.json', {native})
+    db.publish(root,build,'Debug')
+    eq(vim.fn.readfile(file)[1],native)
+end)
+
 check('xmake build is dispatched through Qt build_project', function()
     local dir = temp_dir('xmake-build')
     write_file(dir .. '/xmake.lua', {
@@ -425,7 +545,7 @@ check('xmake build is dispatched through Qt build_project', function()
     local system = require('qt-assistant.core.system')
     local original_find = system.find_executable
     local original_jobstart = vim.fn.jobstart
-    local captured
+    local captured, export, completed
     system.find_executable = function(name)
         if name == 'xmake' or name == 'xmake.exe' then
             return '/usr/bin/xmake'
@@ -433,7 +553,11 @@ check('xmake build is dispatched through Qt build_project', function()
         return original_find(name)
     end
     vim.fn.jobstart = function(cmd, opts)
-        captured = { cmd = cmd, cwd = opts and opts.cwd }
+        if cmd[2] == 'project' then
+            export = { cmd = cmd, cwd = opts.cwd }
+            write_file(dir .. '/compile_commands.json', { '[{"file":"main.cpp"}]' })
+        end
+        captured = captured or { cmd = cmd, cwd = opts and opts.cwd }
         if opts and opts.on_exit then
             vim.schedule(function()
                 opts.on_exit(1, 0)
@@ -443,14 +567,16 @@ check('xmake build is dispatched through Qt build_project', function()
     end
 
     local ok_call, err = pcall(function()
-        require('qt-assistant.core.build_manager').build_project('Debug')
+        require('qt-assistant.core.build_manager').build_project('Debug', { on_success = function() completed = true end })
         local finished = vim.wait(1000, function()
-            return captured ~= nil
+            return completed == true
         end)
         truthy(finished, 'xmake build did not start')
         eq(captured.cmd[1], '/usr/bin/xmake')
         eq(table.concat(captured.cmd, ' '), '/usr/bin/xmake -P ' .. dir .. ' -y')
         eq(captured.cwd, dir)
+        eq(export.cwd, dir)
+        eq(table.concat(export.cmd, ' '), '/usr/bin/xmake project -k compile_commands --lsp=clangd')
     end)
 
     system.find_executable = original_find
@@ -463,8 +589,10 @@ end)
 check('xmake executable lookup and project generation', function()
     local dir = temp_dir('xmake-gen')
     local project_root = dir .. '/generated'
-    vim.fn.mkdir(project_root .. '/build/linux/x86_64/debug', 'p')
-    local exe = project_root .. '/build/linux/x86_64/debug/WidgetDemo'
+    local windows = vim.fn.has('win32') == 1
+    local output = project_root .. (windows and '/build/windows/x64/debug' or '/build/linux/x86_64/debug')
+    vim.fn.mkdir(output, 'p')
+    local exe = output .. (windows and '/WidgetDemo.exe' or '/WidgetDemo')
     write_file(exe, { '' })
     vim.fn.setfperm(exe, 'rwxr-xr-x')
 
@@ -478,6 +606,7 @@ check('xmake executable lookup and project generation', function()
     truthy(content:find('WidgetDemo_tests', 1, true), 'test target missing')
     truthy(content:find('ui/%*%.ui', 1) or content:find('ui/*.ui', 1, true), 'ui files missing')
 
+    truthy(content:find('add_files("include/*.h")', 1, true), 'moc headers missing')
     local created = project_manager.new_project('WidgetDemo', 'widget_app', '17', dir, {
         enable_tests = false,
         generate_xmake = true,
@@ -487,6 +616,7 @@ check('xmake executable lookup and project generation', function()
     eq(vim.fn.filereadable(generated_root .. '/CMakeLists.txt'), 1)
     eq(vim.fn.filereadable(generated_root .. '/xmake.lua'), 1)
     eq(vim.fn.filereadable(generated_root .. '/src/main.cpp'), 1)
+    truthy(vim.fn.readfile(generated_root .. '/ui/mainwindow.ui')[1]:match('^<%?xml'), 'XML declaration must start at byte one')
     local generated = table.concat(vim.fn.readfile(generated_root .. '/xmake.lua'), '\n')
     truthy(generated:find('qt%.widgetapp', 1), 'generated xmake.lua is not a Qt widget app')
 
@@ -498,6 +628,113 @@ check('xmake executable lookup and project generation', function()
     write_file(project_root .. '/xmake.lua', content)
     local found = require('qt-assistant.core.build_manager').find_project_executable('Debug')
     eq(found, exe)
+end)
+
+check('QtConnect discovers Designer and C++ senders and inserts once', function()
+    local base = temp_dir('connect')
+    local cpp = base .. '/panel.cpp'
+    write_file(cpp, {
+        'void Panel::init() {', '    ui->setupUi(this);',
+        '    auto *edit = new QLineEdit(this);', '    // auto ignored = new QPushButton;', '}',
+    })
+    write_file(base .. '/panel.h', {
+        'class Panel : public QWidget {', 'private slots:', 'void save();',
+        'void check(bool checked);', 'void wrong(int value);', '};',
+    })
+    write_file(base .. '/panel.ui', {
+        '<ui><widget class="QWidget" name="Panel"><widget name="button" class="QPushButton"/>',
+        '<action name="actionSave"/></widget></ui>',
+    })
+    local original, notify = vim.ui.select, vim.notify
+    local old = vim.api.nvim_get_current_buf()
+    local buf = vim.fn.bufadd(cpp)
+    vim.fn.bufload(buf)
+    vim.api.nvim_set_current_buf(buf)
+    local ok, err = pcall(function()
+        local answer, warning, step
+        vim.notify = function(msg) warning = msg end
+        vim.ui.select = function(items, _, cb)
+            step = step + 1
+            if step == 1 then
+                eq(#items, 4)
+                for _, item in ipairs(items) do
+                    if item.expr == 'ui->button' then return cb(item) end
+                end
+                error('button missing')
+            elseif step == 2 then
+                eq(items[1], 'clicked(bool)')
+                cb(items[1])
+            elseif step == 3 then
+                truthy(vim.tbl_contains(items, 'check'))
+                truthy(not vim.tbl_contains(items, 'wrong'))
+                cb('save')
+            else
+                cb(answer and items[1] or nil)
+            end
+        end
+        step = 0
+        vim.cmd('QtConnect')
+        eq(vim.api.nvim_buf_line_count(buf), 5)
+        answer, step = true, 0
+        vim.cmd('QtConnect')
+        eq(vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1],
+            '    connect(ui->button, &QPushButton::clicked, this, &Panel::save);')
+        step = 0
+        vim.cmd('QtConnect')
+        eq(vim.api.nvim_buf_line_count(buf), 6)
+        truthy(warning and warning:find('QtConnect',1,true))
+    end)
+    vim.ui.select, vim.notify = original, notify
+    vim.api.nvim_set_current_buf(old)
+    vim.api.nvim_buf_delete(buf, {force=true})
+    if not ok then error(err) end
+end)
+
+check('QtConnect guided input creates or reuses a named slot only after confirmation', function()
+    local dir = temp_dir('guided-connect')
+    local cpp, h = dir .. '/panel.cpp', dir .. '/panel.h'
+    write_file(cpp, {'void Panel::init() {', '    auto *saveButton = new QPushButton(this);', '}'})
+    write_file(h, {'class Panel : public QWidget {', '    Q_OBJECT', 'public:', '    void save();', '    void wrong(int);', '};'})
+    local old, select, input, notify = vim.api.nvim_get_current_buf(), vim.ui.select, vim.ui.input, vim.notify
+    local b, head = vim.fn.bufadd(cpp), vim.fn.bufadd(h)
+    vim.fn.bufload(b)
+    vim.fn.bufload(head)
+    vim.api.nvim_set_current_buf(b)
+    local ok, err = pcall(function()
+        local name, cancel, message = 'handleSave', true, nil
+        vim.notify = function(msg) message=msg end
+        vim.ui.select = function(items, opts, cb)
+            if cancel and opts.prompt:match('^4/4') then return cb(nil) end
+            cb(items[1])
+        end
+        vim.ui.input = function(opts,cb)
+            if opts.prompt:match('^1/4') then return cb('saveButton') end
+            eq(opts.default,'onSaveButtonClicked')
+            cb(name)
+        end
+        vim.cmd('QtConnect')
+        truthy(not vim.bo[b].modified and not vim.bo[head].modified)
+        cancel, name = false, 'wrong'
+        vim.cmd('QtConnect saveButton')
+        truthy(message and not vim.bo[b].modified and not vim.bo[head].modified)
+        name = 'save()'
+        vim.cmd('QtConnect saveButton')
+        truthy(not vim.bo[head].modified)
+        name = 'handleSave'
+        vim.cmd('QtConnect')
+        local src = table.concat(vim.api.nvim_buf_get_lines(b,0,-1,false),'\n')
+        local header = table.concat(vim.api.nvim_buf_get_lines(head,0,-1,false),'\n')
+        truthy(src:find('&Panel::save);',1,true))
+        truthy(src:find('&Panel::handleSave);',1,true))
+        truthy(src:find('void Panel::handleSave()',1,true))
+        truthy(header:find('private slots:\n    void handleSave();',1,true))
+        eq(#vim.fn.readfile(cpp),3)
+        eq(#vim.fn.readfile(h),6)
+    end)
+    vim.ui.select, vim.ui.input, vim.notify = select, input, notify
+    vim.api.nvim_set_current_buf(old)
+    for _, buf in ipairs({b,head}) do vim.api.nvim_buf_delete(buf, {force=true}) end
+    if not ok then error(err) end
 end)
 
 check('scripts module serves builtins and file overrides', function()
@@ -551,6 +788,9 @@ check('keymap callbacks can run', function()
     local original_inputlist = vim.fn.inputlist
     local original_ui_input = vim.ui.input
     local original_ui_select = vim.ui.select
+    -- Keymap checks must not launch Designer or real builds.
+    local original_jobstart = vim.fn.jobstart
+    vim.fn.jobstart = function() return 1 end
     local original_notify = vim.notify
     local original_open = install_window_fallback()
     vim.fn.input = function()
@@ -604,6 +844,7 @@ check('keymap callbacks can run', function()
     end)
 
     vim.wait(50)
+    vim.fn.jobstart = original_jobstart
     vim.notify = original_notify
     vim.api.nvim_open_win = original_open
     vim.fn.input = original_input

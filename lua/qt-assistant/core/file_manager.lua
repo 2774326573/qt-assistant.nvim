@@ -300,7 +300,7 @@ function M.get_relative_path(absolute_path, base_path)
 
     if normalized_base and normalized_abs:sub(1, #normalized_base) == normalized_base then
         local rel = normalized_abs:sub(#normalized_base + 1)
-        return rel:gsub("^[/\\]", "")
+        return (rel:gsub("^[/\\]", ""))
     end
 
     return normalized_abs

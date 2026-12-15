@@ -6,12 +6,21 @@ function M.valid_name(value)
 end
 
 function M.backend(root)
+    if files.file_exists(root .. "/cmake/dependencies.cmake")
+        and files.file_exists(root .. "/buildscripts/dependencies.lua") then
+        return M.preference(root) or "cmake"
+    end
     if files.file_exists(root .. "/cmake/dependencies.cmake") then return "cmake" end
     if files.file_exists(root .. "/buildscripts/dependencies.lua") then return "xmake" end
 end
 
 function M.has_both(root)
     return files.file_exists(root .. "/CMakeLists.txt") and files.file_exists(root .. "/xmake.lua")
+end
+
+function M.build_dir(root, backend)
+    if backend == "cmake" and M.has_both(root) then return root .. "/out/cmake" end
+    return root .. "/build"
 end
 
 local function preference_path(root)
@@ -28,12 +37,15 @@ function M.preference(root)
     if value == "cmake" or value == "xmake" then return value end
 end
 
-function M.choose_backend(root, callback)
+function M.choose_backend(root, callback, requested)
     if not M.has_both(root) then
         vim.notify("仅同时存在 CMakeLists.txt 和 xmake.lua 时需要切换构建系统。")
         return
     end
-    vim.ui.select({ "cmake", "xmake" }, { prompt = "选择当前工程的主构建系统" }, function(backend)
+    local function select_backend(backend)
+        if backend and backend ~= "cmake" and backend ~= "xmake" then
+            return vim.notify("请选择 cmake 或 xmake", vim.log.levels.ERROR)
+        end
         if not backend then return end
         local path = preference_path(root)
         local ok, result = pcall(function()
@@ -45,7 +57,9 @@ function M.choose_backend(root, callback)
             return
         end
         if callback then callback(backend) end
-    end)
+    end
+    if requested and requested ~= "" then return select_backend(requested:lower()) end
+    vim.ui.select({ "cmake", "xmake" }, { prompt = "选择当前工程的主构建系统" }, select_backend)
 end
 
 function M.prompt_if_ambiguous(root, callback)
@@ -58,13 +72,53 @@ function M.prompt_if_ambiguous(root, callback)
     return false
 end
 
+-- app/ is a location. Keep the actual target name for build and dependency commands.
+function M.app_name(root)
+    local backend = M.backend(root)
+    if not backend then return end
+    local cmake = backend == "cmake"
+    local path = root .. (cmake and "/app/CMakeLists.txt" or "/app/xmake.lua")
+    if not files.file_exists(path) then return end
+    for _, line in ipairs(vim.fn.readfile(path)) do
+        local name = cmake and line:match('^%s*project%s*%(%s*"?([%w_]+)')
+            or (cmake and line:match('^%s*add_executable%s*%(%s*"?([%w_]+)'))
+            or line:match([[^%s*target%s*%(%s*["']([%w_]+)]])
+        if name then return name end
+    end
+end
+
+function M.target_dir(root, name)
+    if name and name == M.app_name(root) then return root .. "/app" end
+    return root .. "/modules/" .. name
+end
+
+function M.target_for_file(root, path)
+    local relative = vim.fs.relpath(root, path)
+    if not relative then return end
+    relative = relative:gsub("\\", "/")
+    if relative:match("^app/") then return M.app_name(root) end
+    return relative:match("^modules/([^/]+)/")
+end
+
+function M.ui_dir(root)
+    local name = M.target_for_file(root, vim.api.nvim_buf_get_name(0)) or M.app_name(root)
+    if not name then
+        local names = M.modules(root)
+        if #names == 1 then name = names[1] end
+    end
+    return (name and M.target_dir(root, name) or root) .. "/ui"
+end
+
 function M.modules(root)
     local backend = M.backend(root)
     if not backend then return {} end
     local manifest = backend == "cmake" and "CMakeLists.txt" or "xmake.lua"
-    return vim.iter(vim.fn.globpath(root .. "/modules", "*", false, true))
+    local names = vim.iter(vim.fn.globpath(root .. "/modules", "*", false, true))
         :filter(function(path) return files.file_exists(path .. "/" .. manifest) end)
         :map(vim.fs.basename):totable()
+    local app = M.app_name(root)
+    if app then table.insert(names, 1, app) end
+    return names
 end
 
 function M.choose_module(root, callback)
@@ -72,7 +126,10 @@ function M.choose_module(root, callback)
     if #names == 1 then
         callback(names[1])
     elseif #names > 1 then
-        vim.ui.select(names, { prompt = "选择所属模块" }, callback)
+        local app = M.app_name(root)
+        vim.ui.select(names, { prompt = "选择应用或模块", format_item = function(name)
+            return name == app and ("app/ · " .. name) or ("modules/" .. name)
+        end }, callback)
     else
         vim.notify("工程没有可管理的模块。", vim.log.levels.ERROR)
     end
@@ -85,8 +142,11 @@ function M.append(path, line)
 end
 
 function M.project_root(path)
+    path = vim.fs.normalize(path)
+    if M.backend(path) then return path end
+    if vim.fs.basename(path) == "app" and M.backend(vim.fs.dirname(path)) then return vim.fs.dirname(path) end
     for parent in vim.fs.parents(path) do
-        if vim.fs.basename(parent) == "modules" then
+        if vim.fs.basename(parent) == "modules" or vim.fs.basename(parent) == "app" then
             local root = vim.fs.dirname(parent)
             if root and M.backend(root) then return root end
         end
@@ -95,7 +155,7 @@ function M.project_root(path)
 end
 
 function M.add_sources(root, module, generated)
-    local path = root .. "/modules/" .. module
+    local path = M.target_dir(root, module)
     local cmake = M.backend(root) == "cmake"
     local manifest = path .. (cmake and "/CMakeLists.txt" or "/xmake.lua")
     if cmake and not M.append(manifest, ("set_target_properties(%s PROPERTIES AUTOMOC ON AUTOUIC ON)"):format(module)) then
@@ -153,15 +213,16 @@ function M.initialize(root, name, backend, standard, with_tests, gtest)
     return vim.fn.writefile(main, root .. (cmake and "/CMakeLists.txt" or "/xmake.lua")) == 0
 end
 
-function M.register_module(root, name)
+function M.register_module(root, name, app)
+    local dir = app and "app" or "modules/" .. name
     if M.backend(root) == "cmake" then
-        return M.append(root .. "/CMakeLists.txt", ("add_subdirectory(modules/%s)"):format(name))
+        return M.append(root .. "/CMakeLists.txt", ("add_subdirectory(%s)"):format(dir))
     end
-    return M.append(root .. "/xmake.lua", ('includes("modules/%s/xmake.lua")'):format(name))
+    return M.append(root .. "/xmake.lua", ('includes("%s/xmake.lua")'):format(dir))
 end
 
 function M.link(root, module, library)
-    local base = root .. "/modules/" .. module
+    local base = M.target_dir(root, module)
     if M.backend(root) == "cmake" then
         return M.append(base .. "/CMakeLists.txt", ("target_link_libraries(%s PRIVATE %s)"):format(module, library))
     end
@@ -176,7 +237,7 @@ function M.add_dependency(root, module, package, imported_target)
             and M.link(root, module, imported_target)
     end
     return M.append(root .. "/buildscripts/dependencies.lua", ("add_requires(%q)"):format(package))
-        and M.append(root .. "/modules/" .. module .. "/xmake.lua",
+        and M.append(M.target_dir(root, module) .. "/xmake.lua",
             ("target(%q)\n    add_packages(%q)"):format(module, package))
 end
 
