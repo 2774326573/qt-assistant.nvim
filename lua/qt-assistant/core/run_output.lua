@@ -2,6 +2,7 @@
 local M = {}
 local api, uv = vim.api, vim.uv
 local last
+local start
 
 -- GUI executables on Windows need redirected pipes instead of a pseudoconsole.
 function M.is_gui(exe)
@@ -48,56 +49,178 @@ function M.show()
     show(last,true)
 end
 
-function M.start(argv, cwd, gui, paths)
-    if last and last.running then
-        M.show()
-        return vim.notify("已有 Qt 程序在运行，请先关闭该程序",vim.log.levels.WARN)
+local function snapshot(run)
+    if not run then return { phase = "idle" } end
+    return {
+        phase = run.running and (run.stopping and "stopping" or "running") or (run.phase or "exited"),
+        job = run.job,
+        argv = vim.deepcopy(run.spec.argv),
+        cwd = run.spec.cwd,
+        kind = run.spec.kind,
+        owner = run.spec.owner,
+        code = run.code,
+    }
+end
+
+local function allowed(request)
+    return not request.can_start or request.can_start()
+end
+
+local function request_stop(run)
+    if run.stopping then return true end
+    run.stopping = true
+    local ok, stopped = pcall(vim.fn.jobstop, run.job)
+    if not ok or stopped ~= 1 then
+        run.stopping = false
+        return false
     end
+    return true
+end
+
+local function send(run, text)
+    if run.channel and api.nvim_buf_is_valid(run.buf) then
+        -- A terminal can be closed before a queued stdout/exit callback runs.
+        pcall(api.nvim_chan_send, run.channel, text)
+    end
+end
+
+local function complete(run, code)
+    if not run.running then return end
+    local stopped = run.stopping
+    run.running, run.stopping, run.code = false, false, code
+    run.phase = stopped and "stopped" or "exited"
+    send(run, ("\r\n[Qt 退出码 %d]\r\n"):format(code))
+    if code == 0 or stopped then
+        hide(run)
+    else
+        vim.notify("Qt 程序退出码 " .. code .. "，可用 :QtOutput 查看输出", vim.log.levels.ERROR)
+    end
+
+    local pending, waiters = run.pending, run.waiters
+    run.pending, run.waiters = nil, {}
+    if last == run and pending and allowed(pending) then
+        start(pending)
+    end
+    for _, waiter in ipairs(waiters) do waiter(snapshot(run)) end
+end
+
+start = function(request)
+    if not allowed(request) then return false end
     if last and api.nvim_buf_is_valid(last.buf) then
         hide(last)
-        vim.bo[last.buf].bufhidden = "wipe"
-        if vim.fn.bufwinid(last.buf) == -1 then api.nvim_buf_delete(last.buf,{force=true}) end
+        if api.nvim_buf_is_valid(last.buf) then
+            vim.bo[last.buf].bufhidden = "wipe"
+            if vim.fn.bufwinid(last.buf) == -1 then api.nvim_buf_delete(last.buf, { force = true }) end
+        end
     end
-    local run = {buf=api.nvim_create_buf(false,true),running=true}
+
+    local spec = request.spec
+    local run = { buf = api.nvim_create_buf(false, true), spec = spec, running = true, waiters = {} }
     last = run
-    show(run,not gui)
-    local opts = {cwd=cwd,env={QT_FORCE_STDERR_LOGGING="1",QT_LOGGING_TO_CONSOLE="1"}}
-    local channel
-    -- A headless Windows pseudoconsole writes to the host instead of the buffer.
-    if gui or #api.nvim_list_uis() == 0 then
-        if paths and paths ~= "" then opts.env.PATH = paths .. ";" .. vim.env.PATH end
-        channel = api.nvim_open_term(run.buf,{})
-        local function append(_,data)
-            if data and api.nvim_buf_is_valid(run.buf) then
-                local text = table.concat(data,"\n"):gsub("\r?\n","\r\n")
-                api.nvim_chan_send(channel,text)
-            end
+    show(run, not spec.gui)
+    local options = { cwd = spec.cwd, env = { QT_FORCE_STDERR_LOGGING = "1", QT_LOGGING_TO_CONSOLE = "1" } }
+    if spec.paths and spec.paths ~= "" then
+        options.env.PATH = spec.paths .. (vim.fn.has("win32") == 1 and ";" or ":") .. vim.env.PATH
+    end
+    if spec.gui or #api.nvim_list_uis() == 0 then
+        run.channel = api.nvim_open_term(run.buf, {})
+        local function append(_, data)
+            if data then send(run, table.concat(data, "\n"):gsub("\r?\n", "\r\n")) end
         end
-        opts.on_stdout, opts.on_stderr = append, append
+        options.on_stdout, options.on_stderr = append, append
     else
-        opts.term = true
+        options.term = true
     end
-    local function finish(code)
-        run.running = false
-        if channel and api.nvim_buf_is_valid(run.buf) then
-            api.nvim_chan_send(channel,("\r\n[Qt 退出码 %d]\r\n"):format(code))
-        end
-        if code == 0 then
-            hide(run)
-        else
-            vim.notify("Qt 程序退出码 " .. code .. "，可用 :QtOutput 查看输出",vim.log.levels.ERROR)
-        end
-    end
-    opts.on_exit = function(_,code) vim.schedule(function() finish(code) end) end
-    local ok, id = pcall(vim.fn.jobstart,argv,opts)
+    options.on_exit = function(_, code) vim.schedule(function() complete(run, code) end) end
+    local ok, id = pcall(vim.fn.jobstart, spec.argv, options)
     if not ok or id <= 0 then
-        run.running = false
+        run.running, run.phase = false, "failed"
         hide(run)
-        return vim.notify("无法启动 " .. argv[1] .. " (" .. tostring(id) .. ")",vim.log.levels.ERROR)
+        vim.notify("无法启动 " .. spec.argv[1] .. " (" .. tostring(id) .. ")", vim.log.levels.ERROR)
+        return false
     end
+    run.job = id
     vim.bo[run.buf].bufhidden = "hide"
     vim.bo[run.buf].scrollback = 10000
-    vim.keymap.set({"n","t"},"<Esc>",function() hide(run) end,{buffer=run.buf})
+    vim.keymap.set({ "n", "t" }, "<Esc>", function() hide(run) end, { buffer = run.buf })
+    return true
+end
+
+local function launch(argv, cwd, gui, paths, opts)
+    return {
+        spec = { argv = vim.deepcopy(argv), cwd = cwd, gui = gui, paths = paths, kind = opts.kind, owner = opts.owner },
+        can_start = opts.can_start,
+    }
+end
+
+function M.start(argv, cwd, gui, paths, opts)
+    if last and last.running then
+        M.show()
+        vim.notify("已有 Qt 程序在运行，请先停止该程序", vim.log.levels.WARN)
+        return false
+    end
+    return start(launch(argv, cwd, gui, paths, opts or {}))
+end
+
+-- Replace a live task only once actual job exit has been observed. Later
+-- requests coalesce into one replacement, rather than overlapping two jobs.
+local function replace(request, match)
+    if not allowed(request) then return false end
+    if not last or not last.running then return start(request) end
+    if match and not match(snapshot(last)) then
+        vim.notify("另一个 Qt 任务正在运行，未自动替换", vim.log.levels.WARN)
+        return false
+    end
+    if #last.waiters > 0 then return false end
+    last.pending = request
+    if request_stop(last) then return true end
+    last.pending = nil
+    vim.notify("未能停止当前 Qt 任务", vim.log.levels.WARN)
+    return false
+end
+
+function M.replace(argv, cwd, gui, paths, opts)
+    opts = opts or {}
+    return replace(launch(argv, cwd, gui, paths, opts), opts.match)
+end
+
+function M.stop(opts)
+    opts = opts or {}
+    local run = last
+    if not run or not run.running or (opts.match and not opts.match(snapshot(run))) then
+        if not opts.quiet then vim.notify("当前没有运行中的 Qt 程序") end
+        return false
+    end
+    run.pending = nil
+    if opts.on_exit then table.insert(run.waiters, opts.on_exit) end
+    if request_stop(run) then return true end
+    if opts.on_exit then table.remove(run.waiters) end
+    if not opts.quiet then vim.notify("未能停止当前 Qt 任务", vim.log.levels.WARN) end
+    return false
+end
+
+function M.restart()
+    if not last then
+        vim.notify("没有可重启的 Qt 程序")
+        return false
+    end
+    return replace({ spec = last.spec })
+end
+
+function M.status()
+    return snapshot(last)
+end
+
+function M.show_status()
+    local info = M.status()
+    local states = {
+        idle = "尚未运行", running = "运行中", stopping = "正在停止",
+        stopped = "已停止", exited = "已退出", failed = "启动失败",
+    }
+    local msg = "Qt 运行状态：" .. states[info.phase]
+    if info.argv then msg = msg .. " · " .. info.argv[1] end
+    if info.code ~= nil then msg = msg .. " · 退出码 " .. info.code end
+    vim.notify(msg)
 end
 
 return M

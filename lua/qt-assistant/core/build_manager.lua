@@ -5,6 +5,11 @@ local M = {}
 
 -- Remember last requested build type for subsequent install/package steps
 M._last_build_type = nil
+local build_types = {}
+
+function M.last_build_type(project_root)
+    return build_types[project_root]
+end
 
 -- Get configuration
 local function get_config()
@@ -89,37 +94,36 @@ end
 function M.build_project(build_type, opts)
     build_type = build_type or "Debug"
     opts = opts or {}
-    local root = get_config().project_root
+    local project_root = opts.project_root or get_config().project_root
     local layout = require("qt-assistant.core.project_layout")
-    if layout.prompt_if_ambiguous(root, function() M.build_project(build_type, opts) end) then
+    if not opts.build_system and layout.prompt_if_ambiguous(project_root, function()
+        M.build_project(build_type, vim.tbl_extend("force", opts, { project_root = project_root }))
+    end) then
         return true
     end
 
-    M._last_build_type = build_type
-    
     vim.schedule(function()
-        local build_system = M.detect_build_system()
-        if not build_system then
-            vim.notify("❌ No build system detected (CMakeLists.txt, *.pro, or xmake.lua)", vim.log.levels.ERROR)
-            if opts.on_failure then
-                opts.on_failure(-1)
-            end
+        if opts.can_start and not opts.can_start() then
+            if opts.on_failure then opts.on_failure(-1) end
             return
         end
-        
-        local project_root = get_config().project_root
-        local build_dir = require("qt-assistant.core.project_layout").build_dir(project_root, build_system)
-        
-        -- Ensure build directory exists
-        local file_manager = require('qt-assistant.core.file_manager')
+        local build_system = opts.build_system or M.detect_build_system(project_root)
+        if not build_system or not project_has_build_file(project_root, build_system) then
+            vim.notify("❌ No build system detected (CMakeLists.txt, *.pro, or xmake.lua)", vim.log.levels.ERROR)
+            if opts.on_failure then opts.on_failure(-1) end
+            return
+        end
+        M._last_build_type = build_type
+        build_types[project_root] = build_type
+        local build_dir = layout.build_dir(project_root, build_system)
+        local file_manager = require("qt-assistant.core.file_manager")
         local success, error_msg = file_manager.ensure_directory_exists(build_dir)
         if not success then
             vim.notify("❌ Failed to create build directory: " .. error_msg, vim.log.levels.ERROR)
+            if opts.on_failure then opts.on_failure(-1) end
             return
         end
-        
         vim.notify("🔨 Building Qt project (" .. build_system .. ")...", vim.log.levels.INFO)
-        
         if build_system == "cmake" then
             M.build_with_cmake_async(project_root, build_dir, build_type, opts)
         elseif build_system == "qmake" then
@@ -128,7 +132,6 @@ function M.build_project(build_type, opts)
             M.build_with_xmake_async(project_root, build_type, opts)
         end
     end)
-    
     return true
 end
 
@@ -913,7 +916,7 @@ local function open_build_output(context)
         if data then
             chunks[#chunks + 1] = table.concat(data, "\n")
             if vim.api.nvim_buf_is_valid(buffer) then
-                vim.api.nvim_chan_send(channel, table.concat(data, "\r\n"))
+                pcall(vim.api.nvim_chan_send, channel, table.concat(data, "\r\n"))
             end
         end
     end
@@ -1199,28 +1202,34 @@ function M.start_make_build(project_root, build_dir, opts, output)
 end
 
 -- Run project (async)
-function M.run_project()
+function M.run_project(opts)
+    opts = opts or {}
+    local project_root = opts.project_root or get_config().project_root
+    local build_type = opts.build_type or M.last_build_type(project_root) or M._last_build_type
     vim.schedule(function()
-        local project_root = get_config().project_root
-        local system = require('qt-assistant.core.system')
-        local build_system = M.detect_build_system()
+        if opts.can_start and not opts.can_start() then return end
+        local system = require("qt-assistant.core.system")
+        local build_system = opts.build_system or M.detect_build_system(project_root)
         local output = require("qt-assistant.core.run_output")
-        local exe = M.find_project_executable(M._last_build_type)
+        local request = {
+            kind = "project", owner = opts.owner, match = opts.match, can_start = opts.can_start,
+        }
+        local run = opts.replace and output.replace or output.start
+        local exe = M.find_project_executable(build_type, project_root, build_system)
         if output.is_gui(exe) then
             local last = M._last_xmake
             local paths = build_system == "xmake" and last and last.root == project_root and last.exe == exe and last.dirs
             if build_system == "cmake" then
                 paths = cmake_qt_bin(require("qt-assistant.core.project_layout").build_dir(project_root, build_system))
             end
-            return output.start({exe}, project_root, true, paths)
+            return run({ exe }, project_root, true, paths, request)
         end
         if build_system == "xmake" then
             local xmake = system.find_executable("xmake")
             if not xmake then return vim.notify("xmake not found", vim.log.levels.ERROR) end
-            return output.start(M.xmake_run_argv(xmake,project_root),project_root,false)
+            return run(M.xmake_run_argv(xmake, project_root), project_root, false, nil, request)
         end
-        if exe then return output.start({exe},project_root,false) end
-
+        if exe then return run({ exe }, project_root, false, nil, request) end
         vim.notify("❌ Executable not found. Please build the project first.", vim.log.levels.ERROR)
     end)
 end
@@ -1249,8 +1258,8 @@ function M.xmake_target_names(project_root)
     return names
 end
 
-function M.find_project_executable(build_type)
-    local root = get_config().project_root
+function M.find_project_executable(build_type, project_root, build_system)
+    local root = project_root or get_config().project_root
     local system = require('qt-assistant.core.system')
     local names = { vim.fn.fnamemodify(root, ":t") }
     for _, target in ipairs(M.xmake_target_names(root)) do
@@ -1258,7 +1267,7 @@ function M.find_project_executable(build_type)
     end
 
     local exe_suffix = system.get_os() == "windows" and ".exe" or ""
-    local backend = M.detect_build_system(root)
+    local backend = build_system or M.detect_build_system(root)
     local build_dir = require("qt-assistant.core.project_layout").build_dir(root, backend)
     local mode = M.xmake_mode(build_type or M._last_build_type)
     local last = M._last_xmake

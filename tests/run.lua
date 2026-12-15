@@ -93,6 +93,9 @@ local COMMAND_TARGETS = {
     },
     QtBuild = { { 'qt-assistant', 'build_project' }, { 'qt-assistant.core.build_manager', 'build_project' } },
     QtOutput = { { 'qt-assistant.core.run_output', 'show' } },
+    QtStop = { { 'qt-assistant.core.run_output', 'stop' } },
+    QtRestart = { { 'qt-assistant.core.run_output', 'restart' } },
+    QtRunStatus = { { 'qt-assistant.core.run_output', 'show_status' } },
     QtRun = { { 'qt-assistant', 'run_project' }, { 'qt-assistant.core.build_manager', 'run_project' } },
     QtClean = { { 'qt-assistant', 'clean_project' }, { 'qt-assistant.core.build_manager', 'clean_project' } },
     QtInstall = { { 'qt-assistant', 'install_project' }, { 'qt-assistant.core.build_manager', 'install_project' } },
@@ -625,7 +628,7 @@ check('xmake executable lookup and project generation', function()
         build_system = 'xmake',
         enable_default_keymaps = false,
     })
-    write_file(project_root .. '/xmake.lua', content)
+    write_file(project_root .. '/xmake.lua', vim.split(content, '\n', { plain = true }))
     local found = require('qt-assistant.core.build_manager').find_project_executable('Debug')
     eq(found, exe)
 end)
