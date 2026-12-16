@@ -256,6 +256,18 @@ vim.api.nvim_create_user_command('QtOutput', function()
     require('qt-assistant.core.run_output').show()
 end, { desc = 'Show recent Qt output' })
 
+vim.api.nvim_create_user_command('QtStop', function()
+    require('qt-assistant.core.run_output').stop()
+end, { desc = 'Stop the current Qt program' })
+
+vim.api.nvim_create_user_command('QtRestart', function()
+    require('qt-assistant.core.run_output').restart()
+end, { desc = 'Restart the Qt program' })
+
+vim.api.nvim_create_user_command('QtRunStatus', function()
+    require('qt-assistant.core.run_output').status()
+end, { desc = 'Show Qt process status and PID' })
+
 vim.api.nvim_create_user_command('QtRun', function()
     if not ensure_loaded() then return end
     require('qt-assistant').run_project()
@@ -429,6 +441,22 @@ end, {
 })
 
 -- ==================== Third-party Library Management ====================
+
+vim.api.nvim_create_user_command('QtThirdPartyList', function()
+    require('qt-assistant.core.third_party').command('list')
+end, { desc = 'List third-party dependencies' })
+
+vim.api.nvim_create_user_command('QtRemoveThirdParty', function()
+    require('qt-assistant.core.third_party').command('remove')
+end, { desc = 'Remove third-party dependencies' })
+
+vim.api.nvim_create_user_command('QtThirdPartySync', function()
+    require('qt-assistant.core.third_party').command('sync')
+end, { desc = 'Sync third-party dependencies' })
+
+vim.api.nvim_create_user_command('QtThirdPartyDoctor', function()
+    require('qt-assistant.core.third_party').command('doctor')
+end, { desc = 'Doctor third-party dependencies' })
 
 vim.api.nvim_create_user_command('QtAddThirdParty', function()
     if not ensure_loaded() then return end

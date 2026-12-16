@@ -37,16 +37,108 @@ function M.preference(root)
     if value == "cmake" or value == "xmake" then return value end
 end
 
-function M.choose_backend(root, callback, requested)
-    if not M.has_both(root) then
-        vim.notify("仅同时存在 CMakeLists.txt 和 xmake.lua 时需要切换构建系统。")
-        return
+-- Generate only the missing build files. Never run the project scaffold over user sources.
+local function offer_backend(root, current, target, select_backend)
+    local name = M.app_name(root)
+    local function read(path)
+        return table.concat(vim.fn.readfile(root .. "/" .. path), "\n")
     end
+    local function unsupported()
+        vim.notify(root .. " 仅有 " .. current .. "。自动补齐仅支持单应用 Widgets 模板，请手动添加 " .. target .. " 配置。", vim.log.levels.WARN)
+    end
+    if not M.valid_name(name) or #M.modules(root) ~= 1
+        or not files.file_exists(root .. "/app/src/main.cpp")
+        or not files.file_exists(root .. "/app/ui/mainwindow.ui") then return unsupported() end
+    local cmake = target == "cmake"
+    local standard
+    if cmake then
+        local app = read("app/xmake.lua")
+        if not app:find("qt.widgetapp",1,true) or app:find("add_packages",1,true)
+            or app:find("add_deps",1,true) or read("buildscripts/dependencies.lua"):find("add_requires",1,true) then
+            return unsupported()
+        end
+        standard = read("xmake.lua"):match("c%+%+(%d+)") or "17"
+    else
+        if not read("app/CMakeLists.txt"):find("Widgets",1,true) then return unsupported() end
+        standard = read("CMakeLists.txt"):match("CMAKE_CXX_STANDARD%s+(%d+)") or "17"
+    end
+    local paths = cmake and {"cmake/dependencies.cmake","app/CMakeLists.txt","CMakeLists.txt"}
+        or {"buildscripts/dependencies.lua","app/xmake.lua","xmake.lua"}
+    for _, rel in ipairs(paths) do
+        local path = root .. "/" .. rel
+        if vim.uv.fs_lstat(path) or vim.fn.bufloaded(path) == 1 then
+            return vim.notify("保留现有文件，请手动补齐配置 " .. path,vim.log.levels.WARN)
+        end
+    end
+    local action = "生成 " .. target .. " 基础配置并切换"
+    vim.ui.select({action,"取消"},{
+        prompt=root .. " · 新建 " .. table.concat(paths,", ") .. "（不转换测试和自定义规则）",
+    },function(choice)
+        if choice ~= action then return end
+        local created = {}
+        local tmp = assert(vim.uv.fs_mkdtemp(vim.fn.tempname() .. "-XXXXXX"))
+        local ok, err = pcall(function()
+            assert(M.initialize(tmp,name,target,standard,false,false))
+            assert(M.register_module(tmp,name,true))
+            local content
+            if cmake then
+                content = ([[file(GLOB app_sources CONFIGURE_DEPENDS src/*.cpp include/*.h ui/*.ui)
+add_executable(%s WIN32 ${app_sources})
+set_target_properties(%s PROPERTIES AUTOMOC ON AUTOUIC ON AUTORCC ON
+    AUTOUIC_SEARCH_PATHS "${CMAKE_CURRENT_SOURCE_DIR}/ui"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+target_include_directories(%s PRIVATE include)
+target_link_libraries(%s PRIVATE Qt${QT_VERSION_MAJOR}::Widgets)
+if(MSVC)
+    target_compile_options(%s PRIVATE /utf-8)
+endif()
+install(TARGETS %s RUNTIME DESTINATION bin)
+]]):format(name,name,name,name,name,name)
+                assert(M.append(tmp .. "/" .. paths[1], "find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Widgets)"))
+                assert(M.append(tmp .. "/" .. paths[1], "find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Widgets)"))
+            else
+                content = require("qt-assistant.core.project_manager").generate_xmake_content(
+                    "widget_app",name,standard,{build_system="xmake",enable_tests=false})
+            end
+            vim.fn.mkdir(tmp .. "/app","p")
+            assert(vim.fn.writefile(vim.split(content,"\n"),tmp .. "/" .. paths[2]) == 0)
+            for _, rel in ipairs(paths) do
+                local path = root .. "/" .. rel
+                vim.fn.mkdir(vim.fs.dirname(path),"p")
+                assert(vim.uv.fs_copyfile(tmp .. "/" .. rel,path,{excl=true}))
+                table.insert(created,path)
+            end
+            if files.file_exists(root .. "/third_party/dependencies.json") then
+                require("qt-assistant.core.third_party").sync(root)
+            end
+        end)
+        vim.fn.delete(tmp,"rf")
+        if not ok then
+            for _,path in ipairs(created) do vim.uv.fs_unlink(path) end
+            return vim.notify("创建失败 " .. tostring(err),vim.log.levels.ERROR)
+        end
+        select_backend(target)
+    end)
+end
+
+function M.choose_backend(root, callback, requested)
+    root = M.project_root(root)
     local function select_backend(backend)
         if backend and backend ~= "cmake" and backend ~= "xmake" then
             return vim.notify("请选择 cmake 或 xmake", vim.log.levels.ERROR)
         end
         if not backend then return end
+        if not M.has_both(root) then
+            local current = M.backend(root)
+            if not current or not files.file_exists(root .. (current == "xmake" and "/xmake.lua" or "/CMakeLists.txt")) then
+                return vim.notify("无法识别受管理的 Qt 工程 " .. root, vim.log.levels.WARN)
+            end
+            if backend == current then
+                if callback then callback(current) end
+                return
+            end
+            return offer_backend(root,current,backend,select_backend)
+        end
         local path = preference_path(root)
         local ok, result = pcall(function()
             vim.fn.mkdir(vim.fs.dirname(path), "p")

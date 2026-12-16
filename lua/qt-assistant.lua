@@ -72,6 +72,12 @@ function M.setup_keymaps()
     -- LazyVim reserves <leader>q for quit and session controls.
     local prefix = (config.keymaps and config.keymaps.prefix) or '<leader>q'
 
+	map("n", prefix .. "ta", "<cmd>QtAddThirdParty<cr>", { desc = "Qt 添加第三方库" })
+	map("n", prefix .. "tl", "<cmd>QtThirdPartyList<cr>", { desc = "Qt 查看第三方库" })
+	map("n", prefix .. "tr", "<cmd>QtRemoveThirdParty<cr>", { desc = "Qt 移除第三方库配置" })
+	map("n", prefix .. "ts", "<cmd>QtThirdPartySync<cr>", { desc = "Qt 同步第三方库配置" })
+	map("n", prefix .. "td", "<cmd>QtThirdPartyDoctor<cr>", { desc = "Qt 检查第三方库" })
+
 	-- Core Qt commands (essential workflow)
 	map("n", prefix .. "a", function() M.show_main_interface() end, { desc = "Qt Assistant" })
 	map("n", prefix .. "h", function() require('qt-assistant.core.docset').show() end, { desc = "Qt Docs (offline, <cword>)" })
@@ -835,6 +841,9 @@ function M.show_help()
 		"",
 		"Multi-Module Projects:",
 		"  :QtSelectBuildSystem [cmake|xmake] - Switch build system",
+		"  :QtAddThirdParty              - Add package, source, SDK or headers",
+		"  :QtThirdPartyList / :QtRemoveThirdParty",
+		"  :QtThirdPartySync / :QtThirdPartyDoctor",
 		"  :QtAddModule <name> <type>   - Add module to project",
 		"  :QtAddModule                 - Interactive module creation",
 		"",
@@ -850,6 +859,9 @@ function M.show_help()
 		"",
 		"Build System (CMake, qmake, or xmake):",
 		"  :QtBuild                     - Build project",
+		"  :QtStop                      - Stop running program",
+		"  :QtRestart                   - Restart program",
+		"  :QtRunStatus                 - Show run status and PID",
 		"  :QtOutput                    - Show recent Qt output",
 		"  :QtRun                       - Run project",
 		"  :QtClean                     - Clean project",
@@ -1134,31 +1146,7 @@ function M.add_third_party_library()
 	local layout = require("qt-assistant.core.project_layout")
 	if layout.prompt_if_ambiguous(root, M.add_third_party_library) then return end
 	local backend = layout.backend(root)
-	if backend then
-		if require("qt-assistant.core.build_manager").detect_build_system(root) ~= backend then
-			vim.notify("请切回模块布局对应的构建系统。", vim.log.levels.WARN)
-			return
-		end
-		return layout.choose_module(root, function(module)
-			if not module then return end
-			vim.ui.input({ prompt = "第三方包名称：" }, function(package)
-				if not package then return end
-				local function register(target)
-					if layout.add_dependency(root, module, package, target) then
-						vim.notify(("已为模块 %s 登记依赖 %s"):format(module, package))
-					else
-						vim.notify("依赖名称或导入目标无效，或写入失败。", vim.log.levels.ERROR)
-					end
-				end
-				if backend == "cmake" then
-					vim.ui.input({ prompt = "导入目标（例如 fmt::fmt）：", default = package .. "::" .. package },
-						function(target) if target then register(target) end end)
-				else
-					register()
-				end
-			end)
-		end)
-	end
+	if backend then return require("qt-assistant.core.third_party").wizard(root) end
 	if require("qt-assistant.core.build_manager").detect_build_system(root) == "xmake" then
 		vim.notify("请在根 Xmake 脚本声明 add_requires()，并在使用依赖的目标登记 add_packages()。", vim.log.levels.WARN)
 		return

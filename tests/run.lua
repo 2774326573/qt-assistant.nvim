@@ -121,6 +121,10 @@ local COMMAND_TARGETS = {
     },
     QtHelp = { { 'qt-assistant', 'show_help' } },
     QtGenerateDoc = { { 'qt-assistant', 'generate_documentation' } },
+    QtThirdPartyList = { { 'qt-assistant.core.third_party', 'command' } },
+    QtRemoveThirdParty = { { 'qt-assistant.core.third_party', 'command' } },
+    QtThirdPartySync = { { 'qt-assistant.core.third_party', 'command' } },
+    QtThirdPartyDoctor = { { 'qt-assistant.core.third_party', 'command' } },
     QtAddThirdParty = { { 'qt-assistant', 'add_third_party_library' } },
     QtCreateThirdPartyCMake = { { 'qt-assistant', 'create_third_party_cmake' } },
     QtThirdPartyDoc = { { 'qt-assistant', 'generate_third_party_doc' } },
@@ -413,6 +417,127 @@ check('xmake build, clean, install, and run argv', function()
     eq(table.concat(build_manager.cmake_clean_argv('cmake', '/work/demo/build'), ' '), 'cmake --build /work/demo/build --target clean')
 end)
 
+local function dependency_fixture()
+    local dir = vim.fs.normalize(temp_dir('local deps'))
+    local base = dir .. '/Project'
+    write_file(base .. '/xmake.lua', {'includes("app/xmake.lua")', '-- keep user settings'})
+    write_file(base .. '/app/xmake.lua', {'target("Demo")'})
+    write_file(base .. '/buildscripts/dependencies.lua', {'-- local'})
+    write_file(base .. '/CMakeLists.txt', {'project(Demo)', 'add_subdirectory(app)'})
+    write_file(base .. '/app/CMakeLists.txt', {'add_executable(Demo main.cpp)'})
+    write_file(base .. '/cmake/dependencies.cmake', {'# local'})
+    write_file(dir .. '/vendor/include/sample.h', {'int sample();'})
+    write_file(dir .. '/vendor/src/sample.cpp', {'int sample(){return 8;}'})
+    return require('qt-assistant.core.third_party'),base,dir .. '/vendor'
+end
+
+check('third-party wizard copies local source, synchronizes both scripts and retains files on removal',function()
+    local deps,base,vendor=dependency_fixture()
+    local choose,input,notify=vim.ui.select,vim.ui.input,vim.notify
+    local done,msg
+    local ok,err=pcall(function()
+        vim.notify=function(s) done=true; msg=s end
+        vim.ui.input=function(opts,cb) cb(opts.completion and vendor or 'sample') end
+        vim.ui.select=function(items,opts,cb)
+            cb((items[1]=='包管理器' or items[1]=='引用原目录') and items[2] or items[1])
+        end
+        deps.wizard(base)
+        truthy(vim.wait(3000,function()return done end),msg)
+        eq(#deps.load(base),1,msg)
+        local path=base..'/third_party/sample/src/sample.cpp'
+        eq(vim.fn.filereadable(path),1)
+        truthy(table.concat(vim.fn.readfile(base..'/CMakeLists.txt')):find('target_link_libraries(Demo PRIVATE sample)',1,true))
+        truthy(table.concat(vim.fn.readfile(base..'/xmake.lua')):find('add_deps("sample")',1,true))
+        eq(#deps.doctor(base),0)
+        deps.remove(base,'sample')
+        eq(#deps.load(base),0)
+        eq(vim.fn.filereadable(path),1)
+        eq(#vim.fn.readfile(base..'/xmake.lua'),2)
+        eq(vim.fn.readfile(base..'/xmake.lua')[2],'-- keep user settings')
+    end)
+    vim.ui.select,vim.ui.input,vim.notify=choose,input,notify
+    if not ok then error(err) end
+end)
+
+check('third-party wizard accepts all available targets without another selection',function()
+    local deps,base,vendor=dependency_fixture()
+    write_file(base..'/modules/core/xmake.lua', {'target("core")'})
+    write_file(base..'/modules/core/CMakeLists.txt', {'add_library(core STATIC core.cpp)'})
+    local choose,input,notify=vim.ui.select,vim.ui.input,vim.notify
+    local done,msg
+    local ok,err=pcall(function()
+        vim.notify=function(s) done=true; msg=s end
+        vim.ui.input=function(opts,cb) cb(opts.completion and vendor or 'hdr') end
+        vim.ui.select=function(items,opts,cb)
+            if items[1]=='包管理器' then cb(items[4])
+            elseif items[1]=='完成选择' then cb(items[2])
+            else cb(items[1]) end
+        end
+        deps.wizard(base)
+        truthy(vim.wait(3000,function()return done end),msg)
+        eq(#deps.load(base)[1].targets,2)
+        eq(#deps.doctor(base),0)
+    end)
+    vim.ui.select,vim.ui.input,vim.notify=choose,input,notify
+    if not ok then error(err) end
+end)
+
+check('third-party sync stays stable at scale and invalid changes leave both scripts intact',function()
+    local deps,base,vendor=dependency_fixture()
+    local list={}
+    for i=1,256 do
+        list[i]={name='lib'..i,path=vendor,kind='header',targets={'Demo'}}
+    end
+    local function snapshot()
+        local files={}
+        for _,rel in ipairs({'xmake.lua','CMakeLists.txt','third_party/dependencies.json'}) do
+            table.insert(files,vim.fn.sha256(table.concat(vim.fn.readfile(base..'/'..rel,'b'),'\n')))
+        end
+        return table.concat(files)
+    end
+    deps.sync(base,list)
+    local initial=snapshot()
+    for _=1,4 do deps.sync(base); eq(snapshot(),initial) end
+    for _,entry in ipairs({
+        {name='LIB1',kind='package',targets={'Demo'}},
+        {name='no',kind='package',targets={'Missing'}},
+        {name='missing',path=vendor,kind='binary',lib='lib/no.lib',targets={'Demo'}},
+        {name='unsafe"',kind='package',targets={'Demo'}},
+    }) do
+        eq(pcall(deps.add,base,entry),false)
+        eq(snapshot(),initial)
+    end
+    write_file(base..'/third_party/dependencies.json',{'{bad'})
+    local bad=snapshot()
+    eq(pcall(deps.sync,base),false)
+    eq(snapshot(),bad)
+end)
+
+check('third-party sync rolls back after a failed replacement and reports missing DLLs',function()
+    local deps,base,vendor=dependency_fixture()
+    write_file(vendor..'/lib/sample.lib',{'import'})
+    write_file(vendor..'/bin/sample.dll',{'runtime'})
+    local entry={name='sample',kind='binary',lib='lib/sample.lib',dll='bin/sample.dll',path=vendor,targets={'Demo'}}
+    local rename=vim.uv.fs_rename
+    local count=0
+    vim.uv.fs_rename=function(...)
+        count=count+1
+        if count==2 then return nil,'injected failure' end
+        return rename(...)
+    end
+    local ok=pcall(deps.add,base,entry)
+    vim.uv.fs_rename=rename
+    eq(ok,false)
+    eq(count,2)
+    eq(#deps.load(base),0)
+    eq(#vim.fn.readfile(base..'/xmake.lua'),2)
+    eq(#vim.fn.readfile(base..'/CMakeLists.txt'),2)
+    deps.add(base,entry)
+    vim.fn.delete(vendor..'/bin/sample.dll')
+    truthy(deps.doctor(base)[1]:find('sample.dll',1,true))
+    deps.remove(base,'sample')
+end)
+
 check('dual project switches executable and build tree without reusing the other backend', function()
     local root = vim.fs.normalize(temp_dir('switch-project'))
     local layout = require('qt-assistant.core.project_layout')
@@ -488,7 +613,7 @@ check('Qt output auto-hides only on success and remains available for review', f
     vim.notify = function() end
     local ok, err = pcall(function()
         for _, code in ipairs({0,7}) do
-            output.start({'sample.exe'}, vim.fn.getcwd(), true)
+            output.start({'sample.exe'}, vim.fn.getcwd(), false)
             eq(job.env.QT_FORCE_STDERR_LOGGING, '1')
             job.on_stderr(1, {'sample debug text', ''})
             job.on_stdout(1, {'sample stdout', ''})
@@ -504,6 +629,45 @@ check('Qt output auto-hides only on success and remains available for review', f
         end
     end)
     vim.fn.jobstart, vim.notify = original, notify
+    if not ok then error(err) end
+end)
+
+check('Qt run controls wait for exit, preserve PID on cancel and stop only the owned job', function()
+    local output = require('qt-assistant.core.run_output')
+    local start, stop, pid = vim.fn.jobstart, vim.fn.jobstop, vim.fn.jobpid
+    local notify, select_ui = vim.notify, vim.ui.select
+    local jobs, stopped, choice = {}, {}, nil
+    vim.fn.jobstart = function(_,opts) table.insert(jobs,opts); return #jobs end
+    vim.fn.jobpid = function(id) return id + 1000 end
+    vim.fn.jobstop = function(id) table.insert(stopped,id); return 1 end
+    vim.notify = function() end
+    vim.ui.select = function(items,_,cb) eq(#items,4); cb(items[choice]) end
+    local function launch() output.start({'sample.exe'},vim.fn.getcwd(),false) end
+    local function exit(id)
+        jobs[id].on_exit(id,143)
+        vim.wait(60)
+    end
+    local ok, err = pcall(function()
+        launch()
+        eq(output.status().job,1)
+        eq(output.start({'sample.exe'},vim.fn.getcwd(),false),false)
+        eq(#stopped,0)
+        output.replace({'sample.exe'},vim.fn.getcwd(),false)
+        eq(#jobs,1)
+        eq(stopped[1],1)
+        exit(1)
+        eq(output.status().job,2)
+        vim.cmd('QtRestart')
+        eq(#jobs,2)
+        exit(2)
+        eq(output.status().job,3)
+        vim.cmd('QtStop')
+        eq(stopped[3],3)
+        exit(3)
+        eq(output.status().phase ~= 'running', true)
+    end)
+    vim.fn.jobstart, vim.fn.jobstop, vim.fn.jobpid = start, stop, pid
+    vim.notify, vim.ui.select = notify, select_ui
     if not ok then error(err) end
 end)
 
