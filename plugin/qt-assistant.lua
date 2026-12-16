@@ -107,6 +107,70 @@ vim.api.nvim_create_user_command('QtSelectBuildSystem', function(opts)
     end, opts.args)
 end, { nargs = '?', complete = function() return { 'cmake', 'xmake' } end, desc = 'Choose the build system for a dual-build project' })
 
+vim.api.nvim_create_user_command('QtSelectBuildMode', function(opts)
+    if not ensure_loaded() then return end
+    local root = require('qt-assistant.core.config').get().project_root
+    require('qt-assistant.core.build_mode').select(root, opts.args ~= '' and opts.args or nil)
+end, {
+    nargs = '?',
+    desc = 'Select and persist the build mode for this project (Debug|Release|...)',
+    complete = function()
+        local ok, build_mode = pcall(require, 'qt-assistant.core.build_mode')
+        return ok and build_mode.modes or {}
+    end,
+})
+
+-- 事件管理 / 绑定导航（对齐 WpfEvents / WpfCheckEvents / WpfDisconnect）
+vim.api.nvim_create_user_command('QtEvents', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').show_events()
+end, { desc = '事件管理器：列出 connect 与自动连接' })
+
+-- 控件插入 / 管理（对齐 WpfInsertWidget / WpfWidgets / WpfWidgetProperties / WpfNewControl）
+vim.api.nvim_create_user_command('QtInsertWidget', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').insert_widget()
+end, { desc = '控件插入向导（类型→属性→容器→信号槽→预览）' })
+
+vim.api.nvim_create_user_command('QtWidgets', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').show_widgets()
+end, { desc = '控件管理器（层级树 / 重命名 / 移动 / 复制 / 删除）' })
+
+vim.api.nvim_create_user_command('QtWidgetProperties', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').widget_properties()
+end, { desc = '编辑 .ui 控件属性' })
+
+vim.api.nvim_create_user_command('QtNewWidget', function(opts)
+    if not ensure_loaded() then return end
+    local name = vim.trim(opts.args or '')
+    if name == '' then
+        return require('qt-assistant').create_class_interactive()
+    end
+    require('qt-assistant').create_class(name, 'widget')
+end, { nargs = '?', desc = '创建自定义 QWidget 控件类 [Name]' })
+
+vim.api.nvim_create_user_command('QtCheckConnections', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').check_connections()
+end, { desc = '检查连接完整性（槽函数缺失）' })
+
+vim.api.nvim_create_user_command('QtDisconnect', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').disconnect_connection()
+end, { desc = '解除光标处 connect（保留槽函数实现）' })
+
+vim.api.nvim_create_user_command('QtJumpToSlot', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').jump_to_slot()
+end, { desc = 'connect → 槽函数定义' })
+
+vim.api.nvim_create_user_command('QtLocateControl', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').locate_control()
+end, { desc = '槽函数 → connect / 控件' })
+
 vim.api.nvim_create_user_command('QtOpenProject', function(opts)
     if not ensure_loaded() then return end
     if opts.args ~= '' then
@@ -247,10 +311,17 @@ end, {
 
 -- ==================== Build Commands ====================
 
-vim.api.nvim_create_user_command('QtBuild', function()
+vim.api.nvim_create_user_command('QtBuild', function(opts)
     if not ensure_loaded() then return end
-    require('qt-assistant').build_project()
-end, { desc = 'Build Qt project' })
+    require('qt-assistant').build_project(opts.args ~= '' and opts.args or nil)
+end, {
+    nargs = '?',
+    desc = 'Build Qt project (Debug|Release|RelWithDebInfo|MinSizeRel)',
+    complete = function()
+        local ok, build_mode = pcall(require, 'qt-assistant.core.build_mode')
+        return ok and build_mode.modes or {}
+    end,
+})
 
 vim.api.nvim_create_user_command('QtOutput', function()
     require('qt-assistant.core.run_output').show()

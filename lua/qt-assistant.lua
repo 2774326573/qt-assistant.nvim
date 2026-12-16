@@ -116,6 +116,15 @@ function M.setup_keymaps()
 	
 	-- Build system (fast build & run)
 	map("n", prefix .. "b", function() M.build_project() end, { desc = "Build Project" })
+	map("n", prefix .. "bd", "<cmd>QtBuild Debug<cr>", { desc = "Qt Debug 构建" })
+	map("n", prefix .. "br", "<cmd>QtBuild Release<cr>", { desc = "Qt Release 构建" })
+	map("n", prefix .. "m", "<cmd>QtSelectBuildMode<cr>", { desc = "Qt 选择构建模式" })
+	map("n", prefix .. "S", function() M.show_events() end, { desc = "Qt 事件管理器" })
+	map("n", prefix .. "j", function() M.jump_to_slot() end, { desc = "Qt 跳转槽函数" })
+	map("n", prefix .. "J", function() M.locate_control() end, { desc = "Qt 反向定位控件" })
+	map("n", prefix .. "i", function() M.insert_widget() end, { desc = "Qt 插入控件" })
+	map("n", prefix .. "I", function() M.show_widgets() end, { desc = "Qt 控件管理器" })
+	map("n", prefix .. "v", function() M.widget_properties() end, { desc = "Qt 控件属性编辑" })
 	map("n", prefix .. "l", function() require("qt-assistant.core.run_output").show() end, { desc = "Qt 运行输出" })
 	map("n", prefix .. "r", function() M.run_project() end, { desc = "Run Project" })
 	if preset == 'full' then
@@ -572,9 +581,47 @@ function M.create_class_from_ui_file(ui_file)
 end
 
 -- Build Management
-function M.build_project()
+function M.build_project(build_type)
 	local build_manager = require("qt-assistant.core.build_manager")
-	build_manager.build_project()
+	build_manager.build_project(build_type)
+end
+
+function M.select_build_mode()
+	require("qt-assistant.core.build_mode").select()
+end
+
+-- 事件管理 / 绑定导航（对齐 wpf-assistant :WpfEvents / <leader>WS）
+function M.show_events()
+	require("qt-assistant.core.events_manager").show()
+end
+
+function M.jump_to_slot()
+	return require("qt-assistant.core.events_manager").jump_to_slot()
+end
+
+function M.locate_control()
+	return require("qt-assistant.core.events_manager").locate_control()
+end
+
+function M.check_connections()
+	return require("qt-assistant.core.events_manager").check()
+end
+
+function M.disconnect_connection()
+	return require("qt-assistant.core.events_manager").disconnect()
+end
+
+-- 控件插入 / 管理（对齐 wpf-assistant :WpfInsertWidget / <leader>Wi）
+function M.insert_widget()
+	require("qt-assistant.core.widgets").insert()
+end
+
+function M.show_widgets()
+	return require("qt-assistant.core.widgets").show()
+end
+
+function M.widget_properties()
+	return require("qt-assistant.core.widgets").properties()
 end
 
 function M.run_project()
