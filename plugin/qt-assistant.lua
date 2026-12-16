@@ -256,18 +256,6 @@ vim.api.nvim_create_user_command('QtOutput', function()
     require('qt-assistant.core.run_output').show()
 end, { desc = 'Show recent Qt output' })
 
-vim.api.nvim_create_user_command('QtStop', function()
-    require('qt-assistant.core.run_output').stop()
-end, { desc = 'Stop the current Qt program' })
-
-vim.api.nvim_create_user_command('QtRestart', function()
-    require('qt-assistant.core.run_output').restart()
-end, { desc = 'Restart the Qt program' })
-
-vim.api.nvim_create_user_command('QtRunStatus', function()
-    require('qt-assistant.core.run_output').status()
-end, { desc = 'Show Qt process status and PID' })
-
 vim.api.nvim_create_user_command('QtRun', function()
     if not ensure_loaded() then return end
     require('qt-assistant').run_project()
