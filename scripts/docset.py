@@ -3,12 +3,13 @@
 """docset.py -- Qt docset (Dash/Zeal format) query & render engine for qt-assistant.nvim
 
 Subcommands:
-  search <dsidx_path> <term> [limit]     -> JSON array [{"name","type","path"}]
-  render <docset_root> <relpath>         -> plain text (HTML converted)
+  search <dsidx_path> <term> [limit]                 -> JSON array [{"name","type","path"}]
+  render <docset_root> <relpath> [--fetch-online]    -> plain text (HTML converted)
 
-Stdlib only (sqlite3 + html.parser). Exit code 0 on success.
+Stdlib only (sqlite3 + html.parser + urllib.request). Exit code 0 on success.
 """
 
+import gzip
 import json
 import os
 import re
@@ -16,6 +17,10 @@ import sqlite3
 import sys
 from html.parser import HTMLParser
 from html import unescape
+from http.client import HTTPException
+from urllib.parse import quote, unquote
+from urllib.request import Request, urlopen
+from urllib.error import URLError, HTTPError
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -207,14 +212,109 @@ class QtDocExtractor(HTMLParser):
         return raw.strip() + "\n"
 
 
-def render(docset_root, relpath):
+ALLOWED_ONLINE_PREFIXES = ("doc.qt.io/", "doc-snapshots.qt.io/")
+
+
+def normalize_relpath(relpath):
+    """Strip Dash entry prefixes, URL fragments (#...), and query strings (?...)."""
+    s = (relpath or "").strip()
+    s = re.sub(r"^(?:<dash_entry_[^>]*>)+", "", s)
+    s = s.split("#", 1)[0].split("?", 1)[0]
+    s = s.replace("\\", "/").lstrip("/")
+    return s
+
+
+def resolve_local_path(base, clean_relpath):
+    """Resolve clean_relpath safely inside base; returns None if path escapes base."""
+    base_real = os.path.realpath(base)
+    full = os.path.normpath(os.path.join(base_real, clean_relpath))
+    try:
+        if os.path.commonpath([base_real, os.path.realpath(full)]) != base_real:
+            return None
+    except ValueError:
+        return None
+    return full
+
+
+def fetch_online_page(clean_relpath, dest_path, timeout=20, attempts=3):
+    """Download a missing Qt doc HTML page and cache it under the local docset."""
+    if not any(clean_relpath.startswith(p) for p in ALLOWED_ONLINE_PREFIXES):
+        raise ValueError("unsupported online doc host: %s" % clean_relpath)
+    url = "https://" + quote(clean_relpath, safe="/:@-._~!$&'()*+,;=")
+    headers = {
+        "User-Agent": "qt-assistant.nvim/1.0",
+        "Accept-Encoding": "gzip",
+    }
+    data = None
+    last_err = None
+    for _ in range(max(1, attempts)):
+        try:
+            req = Request(url, headers=headers)
+            with urlopen(req, timeout=timeout) as resp:
+                raw = resp.read()
+                encoding = (resp.headers.get("Content-Encoding") or "").lower()
+                if "gzip" in encoding:
+                    raw = gzip.decompress(raw)
+                data = raw
+            if data:
+                break
+            last_err = ValueError("empty response from %s" % url)
+        except HTTPError as exc:
+            last_err = exc
+            if 400 <= exc.code < 500:
+                break
+        except (URLError, HTTPException, OSError, ValueError) as exc:
+            last_err = exc
+    if not data:
+        raise last_err or ValueError("empty response from %s" % url)
+    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+    tmp_path = "%s.tmp.%d" % (dest_path, os.getpid())
+    try:
+        with open(tmp_path, "wb") as f:
+            f.write(data)
+        os.replace(tmp_path, dest_path)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+    return data.decode("utf-8", errors="replace")
+
+
+def render(docset_root, relpath, fetch_online=False):
     base = os.path.join(docset_root, "Contents", "Resources", "Documents")
-    full = os.path.normpath(os.path.join(base, relpath))
-    if not os.path.isfile(full):
+    clean = normalize_relpath(relpath)
+    if not clean:
         print("PAGE NOT FOUND: %s" % relpath, file=sys.stderr)
         sys.exit(2)
-    with open(full, "r", encoding="utf-8", errors="replace") as f:
-        html = f.read()
+
+    full = resolve_local_path(base, clean)
+    if full is None:
+        print("INVALID PAGE PATH: %s" % relpath, file=sys.stderr)
+        sys.exit(2)
+
+    if not os.path.isfile(full):
+        unquoted = unquote(clean)
+        if unquoted != clean:
+            alt = resolve_local_path(base, unquoted)
+            if alt is not None and os.path.isfile(alt):
+                full = alt
+
+    html = None
+    if os.path.isfile(full):
+        with open(full, "r", encoding="utf-8", errors="replace") as f:
+            html = f.read()
+    elif fetch_online:
+        try:
+            html = fetch_online_page(clean, full)
+        except (URLError, HTTPError, HTTPException, OSError, ValueError) as exc:
+            print("PAGE NOT FOUND: %s (online fetch failed: %s)" % (clean, exc), file=sys.stderr)
+            sys.exit(2)
+    else:
+        print("PAGE NOT FOUND: %s" % clean, file=sys.stderr)
+        sys.exit(2)
+
     ex = QtDocExtractor()
     ex.feed(html)
     ex.close()
@@ -224,14 +324,18 @@ def render(docset_root, relpath):
 def main():
     if len(sys.argv) < 3:
         print("usage: docset.py search <dsidx> <term> [limit] | "
-              "docset.py render <docset_root> <relpath>", file=sys.stderr)
+              "docset.py render <docset_root> <relpath> [--fetch-online]", file=sys.stderr)
         sys.exit(1)
     cmd = sys.argv[1]
     if cmd == "search":
         limit = int(sys.argv[4]) if len(sys.argv) > 4 else 50
         search(sys.argv[2], sys.argv[3], limit)
     elif cmd == "render":
-        render(sys.argv[2], sys.argv[3])
+        if len(sys.argv) < 4:
+            print("usage: docset.py render <docset_root> <relpath> [--fetch-online]", file=sys.stderr)
+            sys.exit(1)
+        fetch_online = "--fetch-online" in sys.argv[4:]
+        render(sys.argv[2], sys.argv[3], fetch_online=fetch_online)
     else:
         print("unknown command: %s" % cmd, file=sys.stderr)
         sys.exit(1)

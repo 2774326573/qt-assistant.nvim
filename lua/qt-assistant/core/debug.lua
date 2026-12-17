@@ -140,7 +140,8 @@ end
 
 function M.resolve_program(build_type)
     local build_manager = require('qt-assistant.core.build_manager')
-    return build_manager.find_project_executable(build_type or 'Debug')
+    return build_manager.find_project_executable(build_type
+        or require('qt-assistant.core.build_mode').get(project_root()))
 end
 
 local function upsert_config(dap, filetype, config)
@@ -235,7 +236,7 @@ end
 
 function M.register_configurations(dap, adapter_id)
     local launch = M.launch_config(adapter_id, function()
-        return M.resolve_program('Debug')
+        return M.resolve_program()
     end)
     launch.cwd = function()
         return project_root()
@@ -330,7 +331,7 @@ local function report_lines(report, dap_ok, dap_err)
     end
     local build_manager = require('qt-assistant.core.build_manager')
     table.insert(lines, 'Build system: ' .. (build_manager.detect_build_system() or 'none'))
-    local exe = M.resolve_program('Debug')
+    local exe = M.resolve_program()
     table.insert(lines, 'Debug executable: ' .. (exe or 'not built yet'))
     return lines
 end
@@ -396,7 +397,7 @@ local function start_session(request, pid)
     local report = M.toolchain()
     if not report.selected then
         if report.cdb and request == 'launch' then
-            local program = M.resolve_program('Debug')
+            local program = M.resolve_program()
             if not program then
                 vim.notify('No executable found for cdb. Build the project first (:QtBuild).', vim.log.levels.ERROR)
                 return false
@@ -412,17 +413,18 @@ local function start_session(request, pid)
     M._register(dap, report)
 
     if request == 'attach' then
-        dap.run(M.attach_config(report.selected, pid, M.resolve_program('Debug')))
+        dap.run(M.attach_config(report.selected, pid, M.resolve_program()))
         return true
     end
 
-    local program = M.resolve_program('Debug')
+    local program = M.resolve_program()
     if not program then
-        vim.notify('Debug executable not found. Building the Debug configuration, then starting the debugger.', vim.log.levels.INFO)
+        local mode = require('qt-assistant.core.build_mode').get(project_root())
+        vim.notify('Debug executable not found. Building the ' .. mode .. ' configuration, then starting the debugger.', vim.log.levels.INFO)
         local build_manager = require('qt-assistant.core.build_manager')
-        build_manager.build_project('Debug', {
+        build_manager.build_project(mode, {
             on_success = function()
-                local built = M.resolve_program('Debug')
+                local built = M.resolve_program(mode)
                 if not built then
                     vim.notify('Build finished but no executable was found.', vim.log.levels.ERROR)
                     return

@@ -67,7 +67,7 @@ function M.find_ui_files_async(project_path, callback, opts)
                 local path = paths[index]
                 local info = M.analyze_ui_file(path)
                 info.path = path
-                info.relative_path = file_manager.get_relative_path(path, root)
+                info.relative_path = vim.fs.normalize(file_manager.get_relative_path(path, root))
                 table.insert(files, info)
                 index = index + 1
             end
@@ -105,7 +105,7 @@ function M.find_ui_files(project_path)
 
     local files, seen = {}, {}
     local checked = 0
-    for _, dir in ipairs({ root .. '/ui', root .. '/forms', root }) do
+    for _, dir in ipairs({ root .. '/app/ui', root .. '/ui', root .. '/forms', root }) do
         if checked >= 300 or #files >= 100 then break end
         local handle = uv.fs_scandir(dir)
         if handle then
@@ -119,7 +119,7 @@ function M.find_ui_files(project_path)
                         seen[full_path] = true
                         local info = M.analyze_ui_file(full_path)
                         info.path = full_path
-                        info.relative_path = file_manager.get_relative_path(full_path, root)
+                        info.relative_path = vim.fs.normalize(file_manager.get_relative_path(full_path, root))
                         table.insert(files, info)
                     end
                 end
@@ -257,7 +257,7 @@ function M.create_new_ui(filename, target_dir)
 
     local ui_dir = target_dir and target_dir ~= ''
         and vim.fs.normalize(target_dir)
-        or (project_root .. "/ui")
+        or require("qt-assistant.core.project_layout").ui_dir(project_root)
 
     -- Ensure ui directory exists
     if not file_manager.directory_exists(ui_dir) then
@@ -315,6 +315,7 @@ function M.edit_ui_file(filename)
     
     -- Search for UI file
     local possible_paths = {
+        system.join_path(require("qt-assistant.core.project_layout").ui_dir(project_root), filename),
         system.join_path(project_root, "ui", filename),
         system.join_path(project_root, filename),
         system.join_path(vim.fn.getcwd(), filename)

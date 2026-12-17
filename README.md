@@ -138,3 +138,7 @@ nvim --headless -n -i NONE -u tests/minimal_init.lua -c "lua dofile('tests/run.l
 ## 📄 License
 
 [MIT](LICENSE) © [2774326573](https://github.com/2774326573)
+
+### Managed run controls
+
+After `:QtRun`, use `:QtOutput` to view the process output, `:QtStop` to stop the managed job, `:QtRestart` to launch it again once the old job has exited, or `:QtRunStatus` to see its state and exit code. Closing the output split alone does not stop the process. These commands do not control applications started outside Neovim.

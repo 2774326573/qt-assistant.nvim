@@ -63,7 +63,7 @@ end
 function M.determine_target_directories(class_type, opts)
     local config = get_config()
     local system = require('qt-assistant.core.system')
-    local project_root = config.project_root
+    local project_root = (opts and opts.module_root) or config.project_root
     local dirs = config.directories
     local subdir = opts and opts.target_subdir
     local custom_dir = opts and opts.custom_dir
@@ -300,7 +300,7 @@ function M.get_relative_path(absolute_path, base_path)
 
     if normalized_base and normalized_abs:sub(1, #normalized_base) == normalized_base then
         local rel = normalized_abs:sub(#normalized_base + 1)
-        return rel:gsub("^[/\\]", "")
+        return (rel:gsub("^[/\\]", ""))
     end
 
     return normalized_abs

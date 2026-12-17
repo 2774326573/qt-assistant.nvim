@@ -20,7 +20,7 @@ function M.setup(user_config)
 			return name == "xmake.lua" or name == "CMakeLists.txt" or name:match("%.pro$")
 		end)
 		if root then
-			config.update_project_root(root)
+			config.update_project_root(require("qt-assistant.core.project_layout").project_root(root))
 		end
 	end
 
@@ -72,6 +72,12 @@ function M.setup_keymaps()
     -- LazyVim reserves <leader>q for quit and session controls.
     local prefix = (config.keymaps and config.keymaps.prefix) or '<leader>q'
 
+	map("n", prefix .. "ta", "<cmd>QtAddThirdParty<cr>", { desc = "Qt 添加第三方库" })
+	map("n", prefix .. "tl", "<cmd>QtThirdPartyList<cr>", { desc = "Qt 查看第三方库" })
+	map("n", prefix .. "tr", "<cmd>QtRemoveThirdParty<cr>", { desc = "Qt 移除第三方库配置" })
+	map("n", prefix .. "ts", "<cmd>QtThirdPartySync<cr>", { desc = "Qt 同步第三方库配置" })
+	map("n", prefix .. "td", "<cmd>QtThirdPartyDoctor<cr>", { desc = "Qt 检查第三方库" })
+
 	-- Core Qt commands (essential workflow)
 	map("n", prefix .. "a", function() M.show_main_interface() end, { desc = "Qt Assistant" })
 	map("n", prefix .. "h", function() require('qt-assistant.core.docset').show() end, { desc = "Qt Docs (offline, <cword>)" })
@@ -84,7 +90,15 @@ function M.setup_keymaps()
 	map("n", prefix .. "o", function() M.open_project_interactive() end, { desc = "Open Qt Project" })
 	
 	-- UI Designer (rapid UI development)
-	map("n", prefix .. "d", function() M.open_designer() end, { desc = "Qt Designer" })
+	map("n", prefix .. "d", function()
+		local current_file = vim.fn.expand('%:p')
+		if current_file:match('%.ui$') then
+			M.open_designer(current_file)
+		else
+			M.open_designer()
+		end
+	end, { desc = "Qt Designer" })
+	map("n", prefix .. "s", function() require("qt-assistant.core.connections").pick() end, { desc = "Qt 信号槽绑定" })
 	map("n", prefix .. "u", function() M.create_new_ui_interactive() end, { desc = "New UI File" })
 	map("n", prefix .. "e", function() 
 		local current_file = vim.fn.expand('%:p')
@@ -102,6 +116,16 @@ function M.setup_keymaps()
 	
 	-- Build system (fast build & run)
 	map("n", prefix .. "b", function() M.build_project() end, { desc = "Build Project" })
+	map("n", prefix .. "bd", "<cmd>QtBuild Debug<cr>", { desc = "Qt Debug 构建" })
+	map("n", prefix .. "br", "<cmd>QtBuild Release<cr>", { desc = "Qt Release 构建" })
+	map("n", prefix .. "m", "<cmd>QtSelectBuildMode<cr>", { desc = "Qt 选择构建模式" })
+	map("n", prefix .. "S", function() M.show_events() end, { desc = "Qt 事件管理器" })
+	map("n", prefix .. "j", function() M.jump_to_slot() end, { desc = "Qt 跳转槽函数" })
+	map("n", prefix .. "J", function() M.locate_control() end, { desc = "Qt 反向定位控件" })
+	map("n", prefix .. "i", function() M.insert_widget() end, { desc = "Qt 插入控件" })
+	map("n", prefix .. "I", function() M.show_widgets() end, { desc = "Qt 控件管理器" })
+	map("n", prefix .. "v", function() M.widget_properties() end, { desc = "Qt 控件属性编辑" })
+	map("n", prefix .. "l", function() require("qt-assistant.core.run_output").show() end, { desc = "Qt 运行输出" })
 	map("n", prefix .. "r", function() M.run_project() end, { desc = "Run Project" })
 	if preset == 'full' then
 		-- Quick build+run is convenient but <leader>qq is commonly mapped to quit; avoid conflicts.
@@ -365,7 +389,7 @@ function M.create_new_ui_interactive()
 			return
 		end
 
-		local default_dir = vim.fs.normalize(require('qt-assistant.core.config').get().project_root .. "/ui")
+		local default_dir = require("qt-assistant.core.project_layout").ui_dir(M.get_config().project_root)
 		vim.ui.input({
 			prompt = 'Target directory for UI file:',
 			default = default_dir,
@@ -442,6 +466,14 @@ function M.create_class(class_name, class_type, options)
 		return
 	end
 
+	local root = M.get_config().project_root
+	local layout = require("qt-assistant.core.project_layout")
+	if layout.prompt_if_ambiguous(root, function() M.create_class(class_name, class_type, options) end) then return end
+	if layout.backend(root) and not (options and options.module) then
+		return layout.choose_module(root, function(module)
+			if module then M.create_class(class_name, class_type, vim.tbl_extend("force", options or {}, { module = module })) end
+		end)
+	end
 	local core = require("qt-assistant.core.class")
 	local success, error_msg = core.create_qt_class(class_name, class_type, options or {})
 
@@ -485,6 +517,16 @@ function M.create_class_from_ui(ui_file, class_name)
 		vim.notify("UI file not found: " .. ui_file, vim.log.levels.ERROR)
 		return false
 	end
+	local layout = require("qt-assistant.core.project_layout")
+	local backend = layout.backend(project_root)
+	local module
+	if backend then
+		module = layout.target_for_file(project_root, vim.fn.fnamemodify(ui_file_path, ":p"))
+		if not module or not vim.tbl_contains(layout.modules(project_root), module) then
+			vim.notify("请在所属模块目录中打开 .ui 文件。", vim.log.levels.ERROR)
+			return false
+		end
+	end
 	
 	-- Analyze UI file
 	local ui_info = designer.analyze_ui_file(ui_file_path)
@@ -506,6 +548,7 @@ function M.create_class_from_ui(ui_file, class_name)
 	
 	-- Create class with UI integration
 	local success, error_msg = core.create_qt_class(class_name, class_type, {
+		module = module,
 		ui_file = ui_file_path,
 		ui_class_name = ui_info.class_name,
 		include_ui = true
@@ -515,7 +558,10 @@ function M.create_class_from_ui(ui_file, class_name)
 		vim.notify(string.format("Successfully created %s class from UI file: %s", class_type, class_name), vim.log.levels.INFO)
 		
 		-- Update CMakeLists.txt if enabled
-		if M.get_config().auto_update_cmake then
+		if module then
+			layout.add_sources(project_root, module, { ui = { full_path = vim.fn.fnamemodify(ui_file_path, ":p") } })
+		elseif M.get_config().auto_update_cmake
+			and require("qt-assistant.core.build_manager").detect_build_system(project_root) == "cmake" then
 			local cmake = require("qt-assistant.core.cmake")
 			cmake.add_ui_file(ui_file_path)
 		end
@@ -535,9 +581,47 @@ function M.create_class_from_ui_file(ui_file)
 end
 
 -- Build Management
-function M.build_project()
+function M.build_project(build_type)
 	local build_manager = require("qt-assistant.core.build_manager")
-	build_manager.build_project()
+	build_manager.build_project(build_type)
+end
+
+function M.select_build_mode()
+	require("qt-assistant.core.build_mode").select()
+end
+
+-- 事件管理 / 绑定导航（对齐 wpf-assistant :WpfEvents / <leader>WS）
+function M.show_events()
+	require("qt-assistant.core.events_manager").show()
+end
+
+function M.jump_to_slot()
+	return require("qt-assistant.core.events_manager").jump_to_slot()
+end
+
+function M.locate_control()
+	return require("qt-assistant.core.events_manager").locate_control()
+end
+
+function M.check_connections()
+	return require("qt-assistant.core.events_manager").check()
+end
+
+function M.disconnect_connection()
+	return require("qt-assistant.core.events_manager").disconnect()
+end
+
+-- 控件插入 / 管理（对齐 wpf-assistant :WpfInsertWidget / <leader>Wi）
+function M.insert_widget()
+	require("qt-assistant.core.widgets").insert()
+end
+
+function M.show_widgets()
+	return require("qt-assistant.core.widgets").show()
+end
+
+function M.widget_properties()
+	return require("qt-assistant.core.widgets").properties()
 end
 
 function M.run_project()
@@ -726,8 +810,10 @@ local qt_help_default_descriptions = {
     ['Qt Assistant'] = true, ['Qt Docs (offline, <cword>)'] = true,
     ['New Qt Project (Interactive)'] = true, ['New Qt Project (Quick C++17)'] = true,
     ['Open Qt Project'] = true, ['Qt Designer'] = true,
+    ['Qt 信号槽绑定'] = true,
     ['New UI File'] = true, ['Edit Current/Select UI'] = true,
     ['Create Qt Class'] = true, ['Create Class from Current UI'] = true,
+    ['Qt 运行输出'] = true,
     ['Build Project'] = true, ['Run Project'] = true,
     ['Quick Build & Run'] = true,
     ['Build with C++11'] = true, ['Build with C++14'] = true,
@@ -801,10 +887,15 @@ function M.show_help()
 		"  :QtOpenProject [path]        - Open Qt project",
 		"",
 		"Multi-Module Projects:",
+		"  :QtSelectBuildSystem [cmake|xmake] - Switch build system",
+		"  :QtAddThirdParty              - Add package, source, SDK or headers",
+		"  :QtThirdPartyList / :QtRemoveThirdParty",
+		"  :QtThirdPartySync / :QtThirdPartyDoctor",
 		"  :QtAddModule <name> <type>   - Add module to project",
 		"  :QtAddModule                 - Interactive module creation",
 		"",
 		"UI Designer (PRD Core Features):",
+		"  :QtConnect [widget]         - Bind signal to slot",
 		"  :QtNewUi <filename>          - Create new UI file",
 		"  :QtEditUi [filename]         - Edit existing UI file",
 		"  :QtDesigner [file]           - Open Qt Designer",
@@ -815,6 +906,10 @@ function M.show_help()
 		"",
 		"Build System (CMake, qmake, or xmake):",
 		"  :QtBuild                     - Build project",
+		"  :QtStop                      - Stop running program",
+		"  :QtRestart                   - Restart program",
+		"  :QtRunStatus                 - Show run status and PID",
+		"  :QtOutput                    - Show recent Qt output",
 		"  :QtRun                       - Run project",
 		"  :QtClean                     - Clean project",
 		"  :QtInstall [prefix]           - Install (CMake or xmake)",
@@ -1094,6 +1189,15 @@ end
 -- Add third-party library configuration
 -- 添加第三方库配置
 function M.add_third_party_library()
+	local root = M.get_config().project_root
+	local layout = require("qt-assistant.core.project_layout")
+	if layout.prompt_if_ambiguous(root, M.add_third_party_library) then return end
+	local backend = layout.backend(root)
+	if backend then return require("qt-assistant.core.third_party").wizard(root) end
+	if require("qt-assistant.core.build_manager").detect_build_system(root) == "xmake" then
+		vim.notify("请在根 Xmake 脚本声明 add_requires()，并在使用依赖的目标登记 add_packages()。", vim.log.levels.WARN)
+		return
+	end
 	vim.ui.input({
 		prompt = "Library name: "
 	}, function(lib_name)

@@ -47,7 +47,7 @@ vim.api.nvim_create_user_command('QtNewProject', function(opts)
             local project_manager = require('qt-assistant.core.project_manager')
             local enable_tests = false
             local test_framework = nil
-            local generate_xmake = false
+            local build_system = "cmake"
             local cxx_standard = nil
             for i = 3, #args do
                 local flag = tostring(args[i]):lower()
@@ -57,8 +57,8 @@ vim.api.nvim_create_user_command('QtNewProject', function(opts)
                 elseif flag == 'gtest' or flag == 'googletest' then
                     enable_tests = true
                     test_framework = 'gtest'
-                elseif flag == 'xmake' then
-                    generate_xmake = true
+                elseif flag == 'xmake' or flag == 'cmake' then
+                    build_system = flag
                 elseif flag:match('^%d%d$') then
                     cxx_standard = flag
                 end
@@ -66,7 +66,7 @@ vim.api.nvim_create_user_command('QtNewProject', function(opts)
             project_manager.new_project(args[1], args[2], cxx_standard or '17', nil, {
                 enable_tests = enable_tests,
                 test_framework = test_framework,
-                generate_xmake = generate_xmake,
+                build_system = build_system,
             })
         elseif #args >= 2 then
             -- QtNewProject <name> <template>
@@ -93,11 +93,83 @@ end, {
             -- Complete C++ standard
             return {'11', '14', '17', '20', '23'}
         elseif arg_count >= 3 then
-            return {'tests', 'gtest', 'xmake', '11', '14', '17', '20', '23'}
+            return {'tests', 'gtest', 'cmake', 'xmake', '11', '14', '17', '20', '23'}
         end
         return {}
     end
 })
+
+vim.api.nvim_create_user_command('QtSelectBuildSystem', function(opts)
+    if not ensure_loaded() then return end
+    local root = require('qt-assistant.core.config').get().project_root
+    require('qt-assistant.core.project_layout').choose_backend(root, function(backend)
+        vim.notify("当前工程使用 " .. backend)
+    end, opts.args)
+end, { nargs = '?', complete = function() return { 'cmake', 'xmake' } end, desc = 'Choose the build system for a dual-build project' })
+
+vim.api.nvim_create_user_command('QtSelectBuildMode', function(opts)
+    if not ensure_loaded() then return end
+    local root = require('qt-assistant.core.config').get().project_root
+    require('qt-assistant.core.build_mode').select(root, opts.args ~= '' and opts.args or nil)
+end, {
+    nargs = '?',
+    desc = 'Select and persist the build mode for this project (Debug|Release|...)',
+    complete = function()
+        local ok, build_mode = pcall(require, 'qt-assistant.core.build_mode')
+        return ok and build_mode.modes or {}
+    end,
+})
+
+-- 事件管理 / 绑定导航（对齐 WpfEvents / WpfCheckEvents / WpfDisconnect）
+vim.api.nvim_create_user_command('QtEvents', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').show_events()
+end, { desc = '事件管理器：列出 connect 与自动连接' })
+
+-- 控件插入 / 管理（对齐 WpfInsertWidget / WpfWidgets / WpfWidgetProperties / WpfNewControl）
+vim.api.nvim_create_user_command('QtInsertWidget', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').insert_widget()
+end, { desc = '控件插入向导（类型→属性→容器→信号槽→预览）' })
+
+vim.api.nvim_create_user_command('QtWidgets', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').show_widgets()
+end, { desc = '控件管理器（层级树 / 重命名 / 移动 / 复制 / 删除）' })
+
+vim.api.nvim_create_user_command('QtWidgetProperties', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').widget_properties()
+end, { desc = '编辑 .ui 控件属性' })
+
+vim.api.nvim_create_user_command('QtNewWidget', function(opts)
+    if not ensure_loaded() then return end
+    local name = vim.trim(opts.args or '')
+    if name == '' then
+        return require('qt-assistant').create_class_interactive()
+    end
+    require('qt-assistant').create_class(name, 'widget')
+end, { nargs = '?', desc = '创建自定义 QWidget 控件类 [Name]' })
+
+vim.api.nvim_create_user_command('QtCheckConnections', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').check_connections()
+end, { desc = '检查连接完整性（槽函数缺失）' })
+
+vim.api.nvim_create_user_command('QtDisconnect', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').disconnect_connection()
+end, { desc = '解除光标处 connect（保留槽函数实现）' })
+
+vim.api.nvim_create_user_command('QtJumpToSlot', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').jump_to_slot()
+end, { desc = 'connect → 槽函数定义' })
+
+vim.api.nvim_create_user_command('QtLocateControl', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant').locate_control()
+end, { desc = '槽函数 → connect / 控件' })
 
 vim.api.nvim_create_user_command('QtOpenProject', function(opts)
     if not ensure_loaded() then return end
@@ -131,7 +203,8 @@ vim.api.nvim_create_user_command('QtAddModule', function(opts)
                 test_framework = 'gtest'
             end
         end
-        require('qt-assistant.core.project_manager').add_module(args[1], args[2], nil, { enable_tests = enable_tests, test_framework = test_framework })
+        local root = require('qt-assistant.core.config').get().project_root
+        require('qt-assistant.core.project_manager').add_module(args[1], args[2], root, { enable_tests = enable_tests, test_framework = test_framework })
     else
         require('qt-assistant.core.project_manager').add_module_interactive()
     end
@@ -155,6 +228,10 @@ end, {
 })
 
 -- ==================== UI Designer Commands (PRD Core) ====================
+
+vim.api.nvim_create_user_command('QtConnect', function(opts)
+    require('qt-assistant.core.connections').pick(opts.args)
+end, { nargs = '?', desc = 'Bind a Qt signal to a slot' })
 
 vim.api.nvim_create_user_command('QtNewUi', function(opts)
     if not ensure_loaded() then return end
@@ -234,15 +311,38 @@ end, {
 
 -- ==================== Build Commands ====================
 
-vim.api.nvim_create_user_command('QtBuild', function()
+vim.api.nvim_create_user_command('QtBuild', function(opts)
     if not ensure_loaded() then return end
-    require('qt-assistant').build_project()
-end, { desc = 'Build Qt project' })
+    require('qt-assistant').build_project(opts.args ~= '' and opts.args or nil)
+end, {
+    nargs = '?',
+    desc = 'Build Qt project (Debug|Release|RelWithDebInfo|MinSizeRel)',
+    complete = function()
+        local ok, build_mode = pcall(require, 'qt-assistant.core.build_mode')
+        return ok and build_mode.modes or {}
+    end,
+})
+
+vim.api.nvim_create_user_command('QtOutput', function()
+    require('qt-assistant.core.run_output').show()
+end, { desc = 'Show recent Qt output' })
 
 vim.api.nvim_create_user_command('QtRun', function()
     if not ensure_loaded() then return end
     require('qt-assistant').run_project()
 end, { desc = 'Run Qt project' })
+
+vim.api.nvim_create_user_command('QtStop', function()
+    require('qt-assistant.core.run_output').stop()
+end, { desc = 'Stop the managed Qt process' })
+
+vim.api.nvim_create_user_command('QtRestart', function()
+    require('qt-assistant.core.run_output').restart()
+end, { desc = 'Restart Qt process after its previous run exits' })
+
+vim.api.nvim_create_user_command('QtRunStatus', function()
+    require('qt-assistant.core.run_output').show_status()
+end, { desc = 'Show Qt process status' })
 
 vim.api.nvim_create_user_command('QtClean', function()
     if not ensure_loaded() then return end
@@ -400,6 +500,22 @@ end, {
 })
 
 -- ==================== Third-party Library Management ====================
+
+vim.api.nvim_create_user_command('QtThirdPartyList', function()
+    require('qt-assistant.core.third_party').command('list')
+end, { desc = 'List third-party dependencies' })
+
+vim.api.nvim_create_user_command('QtRemoveThirdParty', function()
+    require('qt-assistant.core.third_party').command('remove')
+end, { desc = 'Remove third-party dependencies' })
+
+vim.api.nvim_create_user_command('QtThirdPartySync', function()
+    require('qt-assistant.core.third_party').command('sync')
+end, { desc = 'Sync third-party dependencies' })
+
+vim.api.nvim_create_user_command('QtThirdPartyDoctor', function()
+    require('qt-assistant.core.third_party').command('doctor')
+end, { desc = 'Doctor third-party dependencies' })
 
 vim.api.nvim_create_user_command('QtAddThirdParty', function()
     if not ensure_loaded() then return end

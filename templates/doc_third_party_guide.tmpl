@@ -1,24 +1,27 @@
 
 # 第三方库导入指南（{{PROJECT_NAME}}）
 
-本文件专门汇总第三方库接入方式，适合在新项目里直接复制粘贴。
+## Qt 助手向导
 
-## 推荐目录结构（相对路径）
+执行 `:QtAddThirdParty`，选择来源、链接目标并确认。向导将依赖写入工程根目录的
+`third_party/dependencies.json`，同步现有的 `CMakeLists.txt` 和 `xmake.lua`。
+在向导中选择“复制”可将库保存在 `third_party/<库名>/`，选择“引用”会记录绝对路径。
 
-```
-{{PROJECT_NAME}}/
-├── CMakeLists.txt
-├── src/
-├── include/
-├── external/               # 建议：源码依赖 / submodule / FetchContent
-└── third_party/            # 建议：二进制预编译包（include/lib/bin）
-        └── <libname>/
-                ├── include/
-                ├── lib/
-                └── bin/            # Windows 下常见：dll
-```
+- 包管理器需要 CMake 包名、导入目标和 XMake 包名。CMake 要能通过工具链或搜索路径找到包。
+- 本地源码优先使用库自己的构建脚本和目标名。请只使用可信的构建脚本。
+  对简单静态库或动态库，向导扫描 `src/` 下的 C/C++ 源码，缺少此目录时只检查库根目录。
+  头文件默认位于 `include/`，也可直接位于库根目录。
+- Windows 预编译 SDK 使用 `include/`、`lib/*.lib` 和可选的 `bin/*.dll`。
+  请确认架构、编译器与运行库匹配。向导不会在 Debug 和 Release 之间替换所选二进制。
+- 纯头文件库只需要头文件目录。
 
-> 建议优先用 vcpkg 或 FetchContent；仅在必须时再用“手动 include/lib 目录”。
+用 `:QtThirdPartyList` 查看清单，`:QtThirdPartyDoctor` 检查路径和同步状态。
+源码增删或手动编辑清单后执行 `:QtThirdPartySync`，再用 `:QtBuild` 构建。
+`:QtRemoveThirdParty` 仅移除清单和受管理的构建配置，保留库目录。
+不要在 `BEGIN QtAssistant dependencies` 和 `END QtAssistant dependencies` 之间手动添加规则。
+已有手写的依赖不会自动导入清单，避免重复登记。
+
+以下是需要自行定制构建脚本时的手动接入方法。
 
 ## 方式 A：vcpkg（推荐）
 

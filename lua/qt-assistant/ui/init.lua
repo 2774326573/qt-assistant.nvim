@@ -88,6 +88,7 @@ function M.show_main_interface()
         "UI & Classes:",
         "  d - Open Qt Designer",
         "  u - Create New UI File",
+        "  k - Bind Signal to Slot",
         "  c - Create Qt Class",
         "",
         "Configuration:",
@@ -132,6 +133,10 @@ function M.show_main_interface()
         ['<Esc>'] = function() vim.api.nvim_win_close(win, true) end,
         
         -- 项目管理
+        ['k'] = function()
+            vim.api.nvim_win_close(win, true)
+            vim.cmd('QtConnect')
+        end,
         ['p'] = function()
             vim.api.nvim_win_close(win, true)
             require('qt-assistant.core.project_manager').new_project_interactive()
@@ -492,6 +497,18 @@ end
 
 -- 使用选项创建类
 function M.create_class_with_options(class_name, class_type, options)
+    options = options or {}
+    local root = require("qt-assistant.core.config").get().project_root
+    local layout = require("qt-assistant.core.project_layout")
+    if layout.backend(root) and not options.module then
+        return layout.choose_module(root, function(module)
+            if module then
+                M.create_class_with_options(class_name, class_type, vim.tbl_extend("force", options, {
+                    module = module, module_root = layout.target_dir(root, module),
+                }))
+            end
+        end)
+    end
     vim.notify("Creating " .. class_type .. " class: " .. class_name, vim.log.levels.INFO)
     
     -- 延迟加载core模块以避免循环依赖

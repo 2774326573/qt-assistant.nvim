@@ -191,7 +191,7 @@ function M.test_argv(build_system, root, project_name)
     local system = require('qt-assistant.core.system')
     if build_system == 'cmake' then
         local ctest = system.find_executable('ctest') or 'ctest'
-        return { ctest, '--test-dir', root .. '/build', '--output-on-failure' }
+        return { ctest, '--test-dir', require('qt-assistant.core.project_layout').build_dir(root, 'cmake'), '--output-on-failure' }
     elseif build_system == 'xmake' then
         local xmake = system.find_executable('xmake') or 'xmake'
         return { xmake, '-P', root, 'run', '-y', project_name .. '_tests' }
