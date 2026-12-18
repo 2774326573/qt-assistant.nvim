@@ -407,9 +407,10 @@ function M.get_ui_files_for_completion()
 end
 
 -- Class Creation
-function M.create_class_interactive()
+function M.create_class_interactive(fixed_type)
 	vim.ui.input({ prompt = 'Class name: ' }, function(class_name)
 		if class_name and class_name ~= "" then
+			if fixed_type then return M.create_class(class_name, fixed_type) end
 			local labels = {
 				'Main Window',
 				'Dialog',
@@ -418,7 +419,9 @@ function M.create_class_interactive()
 				'Item Delegate',
 				'Thread',
 				'Utility',
-				'Singleton'
+				'Singleton',
+				'Plain C++ Class',
+				'Header Only'
 			}
 			local types = {
 				'main_window',
@@ -428,7 +431,9 @@ function M.create_class_interactive()
 				'delegate',
 				'thread',
 				'utility',
-				'singleton'
+				'singleton',
+				'plain',
+				'header'
 			}
 
 			vim.ui.select(labels, {
@@ -525,8 +530,7 @@ function M.create_class_from_ui(ui_file, class_name)
 	-- Determine class type from UI
 	local class_type = M.determine_class_type_from_ui(ui_info)
 	
-	-- Compile UI file with uic
-	M.compile_ui_file(ui_file_path)
+	-- The project build generates ui_<file stem>.h via AUTOUIC.
 	
 	-- Create class with UI integration
 	local success, error_msg = core.create_qt_class(class_name, class_type, {
@@ -539,14 +543,6 @@ function M.create_class_from_ui(ui_file, class_name)
 	if success then
 		vim.notify(string.format("Successfully created %s class from UI file: %s", class_type, class_name), vim.log.levels.INFO)
 		
-		-- Update CMakeLists.txt if enabled
-		if module then
-			layout.add_sources(project_root, module, { ui = { full_path = vim.fn.fnamemodify(ui_file_path, ":p") } })
-		elseif M.get_config().auto_update_cmake
-			and require("qt-assistant.core.build_manager").detect_build_system(project_root) == "cmake" then
-			local cmake = require("qt-assistant.core.cmake")
-			cmake.add_ui_file(ui_file_path)
-		end
 	else
 		vim.notify(string.format("Error creating class from UI: %s", error_msg), vim.log.levels.ERROR)
 	end
@@ -564,10 +560,14 @@ end
 
 -- Build Management
 function M.build_project(build_type)
-	local build_manager = require("qt-assistant.core.build_manager")
-	return build_manager.select_build_system(function()
-		return build_manager.build_project(build_type)
-	end)
+    local build_manager = require("qt-assistant.core.build_manager")
+    return build_manager.select_build_system(function()
+        if build_type then
+            local mode = require("qt-assistant.core.build_mode")
+            if not mode.set(M.get_config().project_root, build_type) then return end
+        end
+        return build_manager.build_project(build_type)
+    end)
 end
 
 function M.select_build_mode()

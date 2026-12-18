@@ -148,58 +148,48 @@ function M.copy_file(src_path, dst_path)
         return false, err
     end
 
-    local ok_copy, copy_err = pcall(function()
-        vim.loop.fs_copyfile(src_path, dst_path)
-    end)
-    if not ok_copy then
-        return false, copy_err
-    end
+    local called, copied, err = pcall(vim.uv.fs_copyfile, src_path, dst_path)
+    if not called then return false, copied end
+    if not copied then return false, err end
 
     return true
 end
 
 -- 创建文件
 function M.create_files(files, target_dirs)
-    -- 确保目标目录存在
-    for dir_type, dir_path in pairs(target_dirs) do
-        local success, error_msg = M.ensure_directory_exists(dir_path)
-        if not success then
-            return false, error_msg
+    local system = require('qt-assistant.core.system')
+    local writes = {}
+    -- Ask before writing any file, so a declined header/source does not leave a half-created class.
+    for _, file_type in ipairs(vim.tbl_keys(files)) do
+        local info = files[file_type]
+        local dir = target_dirs[file_type]
+        if dir then
+            if type(info.content) ~= "string" then return false, "Missing content: " .. info.name end
+            local path = system.join_path(dir, info.name)
+            local stat = vim.uv.fs_stat(path)
+            if stat and stat.type ~= "file" then return false, "Not a regular file: " .. path end
+            local choice = stat and vim.fn.confirm(
+                ("File '%s' already exists. Overwrite?"):format(path), "&Yes\n&No\n&Backup", 2)
+            if stat and choice ~= 1 and choice ~= 3 then return false, "Operation cancelled by user" end
+            writes[#writes + 1] = { path = path, dir = dir, content = info.content, backup = choice == 3 }
         end
     end
-    
-    -- 创建文件
-    for file_type, file_info in pairs(files) do
-        local target_dir = target_dirs[file_type]
-        if target_dir then
-            local system = require('qt-assistant.core.system')
-            local file_path = system.join_path(target_dir, file_info.name)
-            
-            -- 检查文件是否已存在
-            if M.file_exists(file_path) then
-                local choice = vim.fn.confirm(
-                    string.format("File '%s' already exists. Overwrite?", file_path),
-                    "&Yes\n&No\n&Backup", 2)
-                
-                if choice == 2 then -- No
-                    return false, "Operation cancelled by user"
-                elseif choice == 3 then -- Backup
-                    local backup_path = file_path .. ".backup." .. os.time()
-                    vim.loop.fs_copyfile(file_path, backup_path)
-                    vim.notify("Backup created: " .. backup_path, vim.log.levels.INFO)
-                end
-            end
-            
-            -- 写入文件
-            local success, error_msg = M.write_file(file_path, file_info.content)
-            if not success then
-                return false, error_msg
-            end
-            
-            vim.notify("Created: " .. file_path, vim.log.levels.INFO)
+    for _, entry in ipairs(writes) do
+        local ok, err = M.ensure_directory_exists(entry.dir)
+        if not ok then return false, err end
+        if entry.backup then
+            local backup = entry.path .. ".backup." .. os.time()
+            local copy_ok, copy_err = vim.uv.fs_copyfile(entry.path, backup, { excl = true })
+            if not copy_ok then return false, "Backup failed: " .. tostring(copy_err) end
+            vim.notify("Backup created: " .. backup, vim.log.levels.INFO)
         end
     end
-    
+    for _, entry in ipairs(writes) do
+        local ok, err = M.write_file(entry.path, entry.content)
+        if not ok then return false, err end
+        vim.notify("Created: " .. entry.path, vim.log.levels.INFO)
+    end
+
     return true
 end
 
@@ -222,8 +212,9 @@ function M.write_file(file_path, content)
         
         -- Normalize line endings to LF for cross-platform builds
         local normalized = content:gsub("\r\n", "\n")
-        file:write(normalized)
-        file:close()
+        local written, write_err = file:write(normalized)
+        local closed, close_err = file:close()
+        if not written or not closed then error(write_err or close_err or "Write failed") end
     end)
     
     -- 恢复之前的confirm设置

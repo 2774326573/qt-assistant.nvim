@@ -996,6 +996,7 @@ local function open_build_output(context)
         if first_error then summary = summary .. "\n" .. first_error end
         append(nil, { "", summary, advice, "" })
         vim.notify(summary .. "\n" .. advice, vim.log.levels.ERROR)
+        if #vim.api.nvim_list_uis() == 0 then return end
         local choices = { "保留输出窗口", "复制日志到寄存器" }
         if url then choices[#choices + 1] = "打开官方说明" end
         local install_choice, package
@@ -1138,6 +1139,20 @@ function M.start_cmake_build(cmake_path, project_root, build_dir, build_type, op
     }, output)
 end
 
+local function qmake_target_name(root)
+    local pro = vim.fn.glob(root .. "/*.pro", false, true)[1]
+    if not pro then return nil end
+    local declared
+    for _, line in ipairs(vim.fn.readfile(pro)) do
+        local value = line:match("^%s*TARGET%s*=%s*(.-)%s*$")
+        if value then
+            value = vim.trim(value:gsub("#.*$", "")):gsub('^"(.*)"$', "%1"):gsub("^'(.*)'$", "%1")
+            if value:match("^[%w_.%-][%w_. %-]*$") then declared = value end
+        end
+    end
+    return declared or vim.fn.fnamemodify(pro, ":t:r")
+end
+
 -- Build with qmake (async)
 function M.build_with_qmake_async(project_root, build_dir, opts)
     local system = require('qt-assistant.core.system')
@@ -1227,18 +1242,20 @@ function M.start_make_build(project_root, build_dir, opts, output)
                     if cfg.export and cfg.export.enabled then
                         local export_root = get_export_root(project_root)
                         ensure_dir(export_root .. '/bin')
-                        local project_name = vim.fn.fnamemodify(project_root, ":t")
-                        local exe_suffix = (system.get_os() == 'windows') and '.exe' or ''
-                        local src_exe = build_dir .. '/' .. project_name .. exe_suffix
-                        local dst_exe = export_root .. '/bin/' .. project_name .. exe_suffix
+                        local src_exe = M.find_project_executable(M._last_build_type, project_root, "qmake")
+                        local dst_exe = src_exe and (export_root .. '/bin/' .. vim.fs.basename(src_exe))
 
                         local file_manager = require('qt-assistant.core.file_manager')
-                        if file_manager.file_exists(src_exe) then
-                            file_manager.copy_file(src_exe, dst_exe)
-                            vim.notify('📤 Exported executable to: ' .. dst_exe, vim.log.levels.INFO)
-                            run_qt_deploy_if_available(dst_exe)
+                        if src_exe and file_manager.file_exists(src_exe) then
+                            local ok, err = file_manager.copy_file(src_exe, dst_exe)
+                            if ok then
+                                vim.notify('📤 Exported executable to: ' .. dst_exe, vim.log.levels.INFO)
+                                run_qt_deploy_if_available(dst_exe)
+                            else
+                                vim.notify('qmake executable export failed: ' .. tostring(err), vim.log.levels.WARN)
+                            end
                         else
-                            vim.notify('⚠️  qmake build succeeded but executable not found for export: ' .. src_exe, vim.log.levels.WARN)
+                            vim.notify('⚠️  qmake build succeeded but executable not found for export: ' .. build_dir, vim.log.levels.WARN)
                         end
                     end
                     if opts and opts.on_success then
@@ -1338,10 +1355,14 @@ function M.find_project_executable(build_type, project_root, build_system, opts)
     local names = { vim.fn.fnamemodify(root, ":t") }
     local dual = project_has_build_file(root, 'cmake') and project_has_build_file(root, 'xmake')
     build_system = build_system or M.detect_build_system(root)
+    if build_system == "qmake" then
+        local target = qmake_target_name(root)
+        if target then names = { target } end
+    end
     local use_xmake = build_system == 'xmake'
     local xmake_debug_only = use_xmake and opts and opts.xmake_debug_only
     local xmake_layout_only = use_xmake and (dual or xmake_debug_only)
-    if use_xmake or not dual then
+    if use_xmake then
         vim.list_extend(names, M.xmake_target_names(root))
     end
 

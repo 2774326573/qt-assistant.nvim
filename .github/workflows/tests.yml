@@ -19,3 +19,12 @@ jobs:
 
       - name: Run headless tests
         run: nvim --headless -n -i NONE -u tests/minimal_init.lua -c "lua dofile('tests/run.lua')"
+
+      - name: Exercise every widget and class template
+        shell: bash
+        run: |
+          work="$(mktemp -d)"
+          nvim --headless -n -i NONE -u tests/minimal_init.lua -l tests/catalog_acceptance.lua "$work"
+
+      - name: Exercise real run, stop and restart lifecycle
+        run: nvim --headless -n -i NONE -u tests/minimal_init.lua -l tests/run_lifecycle.lua

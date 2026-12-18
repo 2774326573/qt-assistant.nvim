@@ -153,53 +153,59 @@ function M.add_source_files(files)
         return false
     end
     
-    local modified = false
-    local new_content = cmake_content
-    
-    for file_type, file_info in pairs(files) do
-        if file_type == "source" and file_info.name:match("%.cpp$") then
-            local absolute = file_info.full_path
-            local relative_path = absolute and file_manager.get_relative_path(absolute, cmake_dir)
-                or (config.directories.source .. "/" .. file_info.name)
-            
-            if not M.is_file_in_cmake(cmake_content, relative_path) then
-                new_content = M.add_cpp_file_to_cmake(new_content, relative_path)
-                modified = true
-            end
-            
-        elseif file_type == "header" and file_info.name:match("%.h$") then
-            local absolute = file_info.full_path
-            local relative_path = absolute and file_manager.get_relative_path(absolute, cmake_dir)
-                or (config.directories.include .. "/" .. file_info.name)
-            
-            if not M.is_file_in_cmake(cmake_content, relative_path) then
-                new_content = M.add_header_file_to_cmake(new_content, relative_path)
-                modified = true
-            end
-            
-        elseif file_type == "ui" and file_info.name:match("%.ui$") then
-            local absolute = file_info.full_path
-            local relative_path = absolute and file_manager.get_relative_path(absolute, cmake_dir)
-                or (config.directories.ui .. "/" .. file_info.name)
-            
-            if not M.is_file_in_cmake(cmake_content, relative_path) then
-                new_content = M.add_ui_file_to_cmake(new_content, relative_path)
-                modified = true
+    -- Use an unambiguous real target, not an unattached HEADERS/UI_FILES variable.
+    local targets, seen = {}, {}
+    for _, line in ipairs(vim.split(cmake_content, "\n", { plain = true })) do
+        local decl = line:match("^%s*([%w_]+)%s*%(")
+        if decl and vim.tbl_contains({ "add_executable", "add_library", "qt_add_executable",
+            "qt_add_library", "qt6_add_executable", "qt6_add_library" }, decl:lower())
+            and not line:match("%f[%w]IMPORTED%f[%W]") and not line:match("%f[%w]ALIAS%f[%W]")
+            and not line:match("%f[%w]INTERFACE%f[%W]") then
+            local target = line:match("%(%s*([%w_%.%-]+)[%s%)]")
+                or line:match("%(%s*(%$%{PROJECT_NAME%})[%s%)]")
+            if target and not seen[target] then
+                seen[target] = true
+                targets[#targets + 1] = target
             end
         end
     end
-    
-    if modified then
-        new_content = ensure_source_groups(new_content, config)
-        local success, write_error = M.write_cmake_file(new_content, start_dir)
-        if success then
-            vim.notify("CMakeLists.txt updated successfully", vim.log.levels.INFO)
-        else
-            vim.notify("Error updating CMakeLists.txt: " .. write_error, vim.log.levels.ERROR)
+    if #targets ~= 1 then
+        vim.notify("Qt Assistant: CMake target is not unique; register generated files manually or select a managed module.",
+            vim.log.levels.WARN)
+        return false
+    end
+    local target, added = targets[1], {}
+    local function emit(line)
+        if not cmake_content:find(line, 1, true) and not vim.tbl_contains(added, line) then
+            added[#added + 1] = line
+        end
+    end
+    for _, kind in ipairs({ "header", "source", "ui" }) do
+        local entry = files[kind]
+        if entry then
+            local relative = entry.full_path and file_manager.get_relative_path(entry.full_path, cmake_dir)
+            if not relative or relative == '' then return false end
+            relative = relative:gsub("\\", "/")
+            emit(("target_sources(%s PRIVATE %q)"):format(target, relative))
+            if kind == "header" then
+                emit(("target_include_directories(%s PRIVATE %q)"):format(target, vim.fs.dirname(relative)))
+                if entry.content and entry.content:find("Q_OBJECT", 1, true) then
+                    emit(("set_property(TARGET %s PROPERTY AUTOMOC ON)"):format(target))
+                end
+            elseif kind == "ui" then
+                emit(("set_property(TARGET %s PROPERTY AUTOUIC ON)"):format(target))
+                emit(("set_property(TARGET %s APPEND PROPERTY AUTOUIC_SEARCH_PATHS %q)"):format(target, vim.fs.dirname(relative)))
+            end
+        end
+    end
+    if #added > 0 then
+        local ok, err = M.write_cmake_file(cmake_content .. "\n" .. table.concat(added, "\n") .. "\n", start_dir)
+        if not ok then
+            vim.notify("Error updating CMakeLists.txt: " .. tostring(err), vim.log.levels.ERROR)
             return false
         end
     end
-    
+
     return true
 end
 

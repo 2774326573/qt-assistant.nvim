@@ -1235,8 +1235,9 @@ check('widgets: ui tree, xml/cpp generation and property parsing', function()
 
     -- .ui XML 生成（普通容器 vs 网格包装）
     local plain = widgets.test_build_ui('QPushButton', { name = 'saveButton', text = '保存', width = '100', height = '32' }, tree[2])
-    eq(plain[1], '<widget class="QPushButton" name="saveButton">')
-    eq(plain[#plain], '</widget>')
+    eq(plain[1], '<item>')
+    eq(plain[2], '<widget class="QPushButton" name="saveButton">')
+    eq(plain[#plain], '</item>')
     local grid_parent = { element = 'layout', kind = 'QGridLayout' }
     local gridded = widgets.test_build_ui('QPushButton', { name = 'cellButton' }, grid_parent, 1, 2)
     eq(gridded[1], '<item row="1" column="2">')
@@ -1244,17 +1245,26 @@ check('widgets: ui tree, xml/cpp generation and property parsing', function()
     truthy(table.concat(gridded, '\n'):find('<widget class="QPushButton" name="cellButton">', 1, true) ~= nil)
 
     -- C++ 生成
-    local cpp_lines, var = widgets.test_build_cpp('QPushButton', { name = 'saveButton', text = '保存', width = '100', height = '32' }, 'ui->verticalLayout')
+    local cpp_lines, var = widgets.test_build_cpp('QPushButton', { name = 'saveButton', text = '保存', width = '100', height = '32' }, 'ui->verticalLayout', 'QVBoxLayout')
     eq(var, 'saveButton')
-    eq(cpp_lines[1], 'auto *saveButton = new QPushButton(tr("保存"), this);')
+    eq(cpp_lines[1], 'auto *saveButton = new QPushButton(this);')
     eq(cpp_lines[2], 'saveButton->setObjectName("saveButton");')
-    truthy(cpp_lines[3]:find('setFixedSize(100, 32)', 1, true) ~= nil)
+    truthy(cpp_lines[4]:find('setFixedSize(100, 32)', 1, true) ~= nil)
     eq(cpp_lines[#cpp_lines], 'ui->verticalLayout->addWidget(saveButton);')
 
     -- 属性解析
     local lines = vim.split(ui_xml, '\n', { plain = true })
     local props = widgets.test_parse_properties(lines, 5, 9)
     eq(props.text, 'OK')
+end)
+
+check('qmake artifact uses TARGET rather than the directory name', function()
+    local root = temp_dir('qmake-target')
+    local suffix = vim.fn.has('win32') == 1 and '.exe' or ''
+    write_file(root .. '/project_file.pro', { 'TARGET = QtNamedTarget' })
+    write_file(root .. '/build/QtNamedTarget' .. suffix, { '' })
+    eq(require('qt-assistant.core.build_manager').find_project_executable('Debug',root,'qmake'),
+        root .. '/build/QtNamedTarget' .. suffix)
 end)
 
 check('run gate rejects artifacts from another build mode', function()

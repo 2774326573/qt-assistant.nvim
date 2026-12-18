@@ -146,7 +146,7 @@ vim.api.nvim_create_user_command('QtNewWidget', function(opts)
     if not ensure_loaded() then return end
     local name = vim.trim(opts.args or '')
     if name == '' then
-        return require('qt-assistant').create_class_interactive()
+        return require('qt-assistant').create_class_interactive('widget')
     end
     require('qt-assistant').create_class(name, 'widget')
 end, { nargs = '?', desc = '创建自定义 QWidget 控件类 [Name]' })
@@ -281,9 +281,10 @@ vim.api.nvim_create_user_command('QtCreateClass', function(opts)
     if not ensure_loaded() then return end
     local args = vim.split(opts.args, '%s+')
     if #args >= 2 then
-        if #args >= 3 and args[3]:match("%.ui$") then
+        local ui_path = #args >= 3 and table.concat(args, " ", 3) or ""
+        if ui_path:match("%.ui$") then
             -- From UI file: QtCreateClass <ClassName> <ClassType> <UIFile>
-            require('qt-assistant').create_class_from_ui(args[3], args[1])
+            require('qt-assistant').create_class_from_ui(ui_path, args[1])
         else
             -- Regular class creation
             require('qt-assistant').create_class(args[1], args[2])
@@ -297,7 +298,7 @@ end, {
     complete = function(arglead, cmdline, cursorpos)
         local args = vim.split(cmdline, '%s+')
         if #args <= 2 then
-            return {'main_window', 'dialog', 'widget', 'model', 'delegate', 'thread', 'utility', 'singleton'}
+            return require('qt-assistant.core.class').get_supported_class_types()
         elseif #args == 3 then
             pcall(ensure_loaded)
             local ok, qt_assistant = pcall(require, 'qt-assistant')

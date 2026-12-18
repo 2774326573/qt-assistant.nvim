@@ -6,21 +6,20 @@ local file_manager = require('qt-assistant.core.file_manager')
 local templates = require('qt-assistant.core.templates')
 local cmake = require('qt-assistant.core.cmake')
 
--- Validate class name format
+-- Restrict generated identifiers to valid, non-reserved C++ class names.
+local reserved = {}
+for _, word in ipairs(vim.split(
+    "alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t char32_t class compl concept const consteval constexpr constinit const_cast continue co_await co_return co_yield decltype default delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected public register reinterpret_cast requires return short signed sizeof static static_assert static_cast struct switch template this thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while xor xor_eq",
+    " ", { plain = true })) do reserved[word] = true end
+
 function M.validate_class_name(class_name)
-    if not class_name or class_name:match('%W') then
-        return false
-    end
-    
-    if class_name:match('^%d') then
-        return false
-    end
-    
-    return true
+    return type(class_name) == "string" and class_name:match("^[A-Za-z][A-Za-z0-9_]*$") ~= nil
+        and not class_name:find("__", 1, true) and not reserved[class_name]
 end
 
 -- Main function to create Qt class
 function M.create_qt_class(class_name, class_type, options)
+    if not M.validate_class_name(class_name) then return false, "无效或保留的 C++ 类名。" end
     options = options or {}
     local config = require('qt-assistant.core.config').get()
     local root = config.project_root
@@ -51,6 +50,9 @@ function M.create_qt_class(class_name, class_type, options)
     
     -- Generate file content
     local files = M.generate_class_files(class_name, class_type, template_config, options)
+    for _, file in pairs(files) do
+        if not file.content or file.content == "" then return false, "缺少生成模板：" .. file.name end
+    end
     
     for file_type, file_info in pairs(files) do
         local target_dir = target_dirs[file_type]
@@ -65,13 +67,17 @@ function M.create_qt_class(class_name, class_type, options)
         return false, error_msg
     end
     
+    if options.ui_file then
+        files.ui = { full_path = vim.fn.fnamemodify(options.ui_file, ":p") }
+    end
+
     -- Update CMakeLists.txt if enabled
     if backend then
         if not layout.add_sources(root, options.module, files) then
             return false, "源码已生成，但无法更新模块构建文件。"
         end
     elseif config.auto_update_cmake and active == "cmake" then
-        cmake.add_source_files(files)
+        if not cmake.add_source_files(files) then return false, "源码已生成，但未能登记到 CMake。" end
     end
     
     return true
@@ -91,8 +97,9 @@ function M.generate_class_files(class_name, class_type, template_config, options
         DATE = os.date('%Y-%m-%d'),
         YEAR = os.date('%Y'),
         UI_CLASS_NAME = options.ui_class_name or class_name,
-        UI_HEADER = options.ui_class_name and ("ui_" .. file_manager.class_name_to_filename(options.ui_class_name) .. ".h") or ("ui_" .. file_manager.class_name_to_filename(class_name) .. ".h"),
-        HAS_UI_FILE = options.ui_file ~= nil,
+        UI_HEADER = "ui_" .. (options.ui_file and vim.fn.fnamemodify(options.ui_file, ":t:r")
+            or file_manager.class_name_to_filename(class_name)) .. ".h",
+        HAS_UI_FILE = options.ui_file ~= nil or template_config.has_ui,
         INCLUDE_UI = options.include_ui or false
     }
     
@@ -137,7 +144,7 @@ end
 
 -- Get supported class types
 function M.get_supported_class_types()
-    return {'main_window', 'dialog', 'widget', 'model', 'delegate', 'thread', 'utility', 'singleton'}
+    return {'main_window', 'dialog', 'widget', 'model', 'delegate', 'thread', 'utility', 'singleton', 'plain', 'header'}
 end
 
 return M

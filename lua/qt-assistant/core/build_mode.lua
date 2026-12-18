@@ -96,7 +96,9 @@ function M.set(project_root, mode)
         return false
     end
     vim.notify("构建模式已切换到 " .. selected, vim.log.levels.INFO)
-    pcall(vim.cmd, "redrawstatus")
+    if #vim.api.nvim_list_uis() > 0 then
+        vim.schedule(function() pcall(vim.cmd, "redrawstatus") end)
+    end
     pcall(vim.api.nvim_exec_autocmds, "User", { pattern = "QtBuildModeChanged", modeline = false })
     return true
 end

@@ -20,6 +20,8 @@ local BUILTIN_DIR = here .. '/../../../templates'
 
 -- Template configurations
 local template_configs = {
+    plain = { has_header = true, has_source = true },
+    header = { has_header = true },
     main_window = {
         has_header = true,
         has_source = true,

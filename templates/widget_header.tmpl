@@ -4,6 +4,10 @@
 
 #include <QWidget>
 
+{{#HAS_UI_FILE}}
+class Ui_{{UI_CLASS_NAME}};
+{{/HAS_UI_FILE}}
+
 class {{CLASS_NAME}} : public QWidget
 {
     Q_OBJECT
@@ -14,6 +18,9 @@ public:
 
 private:
     void setupUI();
+{{#HAS_UI_FILE}}
+    Ui_{{UI_CLASS_NAME}} *ui;
+{{/HAS_UI_FILE}}
 };
 
 #endif // {{HEADER_GUARD}}

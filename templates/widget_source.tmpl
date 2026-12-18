@@ -1,17 +1,28 @@
 
 #include "{{FILE_NAME}}.h"
+{{#HAS_UI_FILE}}
+#include "{{UI_HEADER}}"
+{{/HAS_UI_FILE}}
 
 {{CLASS_NAME}}::{{CLASS_NAME}}(QWidget *parent)
     : QWidget(parent)
+{{#HAS_UI_FILE}}
+    , ui(new Ui_{{UI_CLASS_NAME}})
+{{/HAS_UI_FILE}}
 {
     setupUI();
 }
 
 {{CLASS_NAME}}::~{{CLASS_NAME}}()
 {
+{{#HAS_UI_FILE}}
+    delete ui;
+{{/HAS_UI_FILE}}
 }
 
 void {{CLASS_NAME}}::setupUI()
 {
-    // TODO: Setup UI
+{{#HAS_UI_FILE}}
+    ui->setupUi(this);
+{{/HAS_UI_FILE}}
 }

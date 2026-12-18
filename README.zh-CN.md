@@ -153,3 +153,14 @@ Qt 助手历史默认前缀为 `<leader>q`；在 LazyVim 中请配置
 因此在 `qt-cpp-nvim-config` 中会显示 `<leader>Q` 的真实绑定；
 `<leader>Qh` 显示为 Qt 离线文档，`<leader>QH` 才是命令帮助。
 当前缓冲区已生效的 Qt 局部快捷键也会显示，未注册的按键不会列入。
+
+### 添加普通类或独立头文件
+
+- `:QtCreateClass MyClass plain`：生成不依赖 Qt 的 C++ 源文件和头文件。
+- `:QtCreateClass MyHeader header`：只生成头文件，不生成同名 .cpp。
+- `:QtNewWidget MyWidget`：生成 QWidget 子类；不带类名时仍固定创建 QWidget。
+- 使用已有 .ui 时按实际文件名引用 `ui_<文件名>.h`。CMake 项目由构建生成该头文件；不会在源目录提前生成它。
+- 已识别的模块直接登记生成文件；普通 CMake 工程只在目标唯一时自动登记。目标不明确时会提醒你手动登记，不会把同一组文件加到多个目标。
+- 移动或复制到需要新网格坐标的布局、改变滚动区或选项卡容器的内容结构，请在 Qt Designer 操作。
+
+测试入口：`nvim --headless -n -i NONE -u tests/minimal_init.lua -l tests/catalog_acceptance.lua /path/to/isolated-test-directory`。
