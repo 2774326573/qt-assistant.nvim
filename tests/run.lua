@@ -349,6 +349,26 @@ check('Qt debug finds the CMake project binary when the folder has a different n
     eq(require('qt-assistant.core.debug').resolve_program('Debug'), program)
 end)
 
+check('QtDebug rejects a CMake release artifact when requesting Debug', function()
+    local dir = temp_dir('dap-wrong-mode')
+    local suffix = vim.fn.has('win32') == 1 and '.exe' or ''
+    local project = vim.fs.basename(dir)
+    write_file(dir .. '/CMakeLists.txt', {'project(' .. project .. ')'})
+    write_file(dir .. '/build/CMakeCache.txt', {'CMAKE_BUILD_TYPE:STRING=Release'})
+    local program = dir .. '/build/' .. project .. suffix
+    write_file(program, {})
+    local config = require('qt-assistant.core.config')
+    local original = config.get().project_root
+    config.update_project_root(dir)
+    local ok, err = pcall(function()
+        local debug = require('qt-assistant.core.debug')
+        eq(debug.resolve_program('Debug'), nil)
+        eq(debug.resolve_program('Release'), program)
+    end)
+    config.update_project_root(original)
+    if not ok then error(err) end
+end)
+
 check('registered commands resolve to real functions', function()
     vim.g.loaded_qt_assistant = nil
     vim.cmd('runtime plugin/qt-assistant.lua')

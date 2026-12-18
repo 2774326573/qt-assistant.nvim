@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.16)
+project(QtDapProbe LANGUAGES CXX)
+find_package(Qt5 REQUIRED COMPONENTS Core)
+add_executable(QtDapProbe main.cpp)
+target_link_libraries(QtDapProbe PRIVATE Qt5::Core)

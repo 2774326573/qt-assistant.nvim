@@ -164,3 +164,16 @@ Qt 助手历史默认前缀为 `<leader>q`；在 LazyVim 中请配置
 - 移动或复制到需要新网格坐标的布局、改变滚动区或选项卡容器的内容结构，请在 Qt Designer 操作。
 
 测试入口：`nvim --headless -n -i NONE -u tests/minimal_init.lua -l tests/catalog_acceptance.lua /path/to/isolated-test-directory`。
+
+### DAP 断点验收
+
+在有 nvim-dap、GDB 14+（推荐 16+）/ LLDB DAP 或 CodeLLDB 的独立测试环境里，构建仓库自带 Qt5 Core 样例：
+
+```sh
+cmake -S tests/fixtures/dap -B tests/fixtures/dap/build -DCMAKE_BUILD_TYPE=Debug
+cmake --build tests/fixtures/dap/build --config Debug
+nvim --headless -n -i NONE -u tests/minimal_init.lua -l tests/dap_acceptance.lua tests/fixtures/dap /absolute/path/to/nvim-dap
+```
+
+完整检查通过 `:QtDebug` 启动，验证断点停在源文件指定行、单步前后变量分别为 41 和 42，随后正常退出。
+可传 `--binding-only` 只验收调试器是否接受并绑定断点；不能把这种结果当成真实停住或单步通过。

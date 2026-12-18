@@ -145,7 +145,12 @@ function M.resolve_program(build_type)
     local build_manager = require('qt-assistant.core.build_manager')
     local root = project_root()
     build_type = build_type or require('qt-assistant.core.build_mode').get(root)
-    return build_manager.find_project_executable(build_type, root, nil, { xmake_debug_only = build_type == 'Debug' })
+    local backend = build_manager.detect_build_system(root)
+    local program = build_manager.find_project_executable(build_type, root, backend,
+        { xmake_debug_only = build_type == 'Debug' })
+    if program and build_manager.artifact_matches_mode(program, build_type, root, backend) then
+        return program
+    end
 end
 
 local function upsert_config(dap, filetype, config)
