@@ -130,6 +130,25 @@ require('qt-assistant').setup({
 })
 ```
 
+### 排队连接的自定义参数
+
+在含有 `connect` 的 C++ 文件运行 `:QtCheckMetaTypes`。显式指定
+`Qt::QueuedConnection` 或 `Qt::BlockingQueuedConnection` 时，如果参数是项目内
+能识别的结构体或类，且没有找到显式 `qRegisterMetaType`，会在连接处显示警告。
+选择该项可查看声明和注册示例；插件不会改源码。已有的 `:QtCheckConnections`
+也会报出这类风险。`:QtRun` 捕获到 Qt 的 `Cannot queue arguments of type`
+运行时警告时，会按类型提醒一次并给出注册示例。这也能提示实际跨线程的
+`AutoConnection`，前提是 Qt 的警告出现在插件捕获的输出中。
+
+这是静态提示，不是运行时判定。不会根据 `AutoConnection` 猜测线程关系，
+也不会强行判断复杂重载、别名、模板或外部库；Qt 6 类型化连接可能自动注册。
+项目源码扫描有文件数、大小和目录深度限制，会跳过常见构建及依赖目录；
+注册调用的实际执行顺序仍需确认。示例参见 [Qt 官方说明](https://doc.qt.io/qt-6/qtcore-threads-queuedcustomtype-example.html)。
+
+真实 Qt5 验收：`cmake -S tests/fixtures/metatype -B /tmp/qt-metatype`、
+`cmake --build /tmp/qt-metatype`，然后运行
+`nvim --headless -n -i NONE -u tests/minimal_init.lua -l tests/metatypes_acceptance.lua /tmp/qt-metatype/QtMetatypeProbe`。
+
 ## 🧪 测试
 
 ```bash

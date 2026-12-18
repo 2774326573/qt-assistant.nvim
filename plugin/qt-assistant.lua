@@ -154,7 +154,12 @@ end, { nargs = '?', desc = '创建自定义 QWidget 控件类 [Name]' })
 vim.api.nvim_create_user_command('QtCheckConnections', function()
     if not ensure_loaded() then return end
     require('qt-assistant').check_connections()
-end, { desc = '检查连接完整性（槽函数缺失）' })
+end, { desc = '检查槽函数和排队连接参数注册' })
+
+vim.api.nvim_create_user_command('QtCheckMetaTypes', function()
+    if not ensure_loaded() then return end
+    require('qt-assistant.core.events_manager').check_metatypes(nil, true)
+end, { desc = '检查排队连接参数的元类型注册并给出指引' })
 
 vim.api.nvim_create_user_command('QtDisconnect', function()
     if not ensure_loaded() then return end

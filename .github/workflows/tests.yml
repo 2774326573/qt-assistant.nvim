@@ -28,3 +28,13 @@ jobs:
 
       - name: Exercise real run, stop and restart lifecycle
         run: nvim --headless -n -i NONE -u tests/minimal_init.lua -l tests/run_lifecycle.lua
+
+      - name: Verify real Qt5 queued metatype warning and registration
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qtbase5-dev
+          work="$(mktemp -d)"
+          cmake -S tests/fixtures/metatype -B "$work"
+          cmake --build "$work"
+          nvim --headless -n -i NONE -u tests/minimal_init.lua -l tests/metatypes_acceptance.lua "$work/QtMetatypeProbe"

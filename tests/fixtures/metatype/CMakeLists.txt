@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.16)
+project(QtMetatypeProbe LANGUAGES CXX)
+set(CMAKE_AUTOMOC ON)
+find_package(Qt5 5.15 REQUIRED COMPONENTS Core)
+add_executable(QtMetatypeProbe main.cpp)
+target_compile_features(QtMetatypeProbe PRIVATE cxx_std_17)
+target_link_libraries(QtMetatypeProbe PRIVATE Qt5::Core)

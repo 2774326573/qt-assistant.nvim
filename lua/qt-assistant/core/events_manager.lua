@@ -360,11 +360,112 @@ function M.locate_control()
 end
 
 --- 检查连接完整性（:QtCheckConnections）；返回缺失数
+local meta_ns
+local ignored_dir = { build = true, out = true, node_modules = true, vendor = true, third_party = true }
+local function cpp_file(path)
+    local ext = path:match("%.([%w]+)$")
+    return ({ cpp=true, cc=true, cxx=true, h=true, hpp=true, hh=true, hxx=true })[ext]
+end
+
+local function read_cpp_project(file, header)
+    local root = require("qt-assistant.core.config").get().project_root
+    local function absolute(path) return vim.fs.normalize(vim.fn.fnamemodify(path, ":p")):gsub("/+$", "") end
+    file = absolute(file)
+    root = absolute(root or vim.fn.getcwd())
+    if not vim.startswith(file, root .. "/") then root = vim.fs.dirname(file) end
+    local buffers = {}
+    for _, b in ipairs(api.nvim_list_bufs()) do
+        local name = api.nvim_buf_get_name(b)
+        if name ~= "" and api.nvim_buf_is_loaded(b) then buffers[absolute(name)] = b end
+    end
+    local seen, related, remaining = { [file]=true }, {}, 768
+    local bytes_left = 24 * 1024 * 1024
+    local function add(path)
+        if remaining <= 0 or bytes_left <= 0 then return end
+        path = absolute(path)
+        if seen[path] then return end
+        seen[path] = true
+        local b = buffers[path]
+        local size = vim.fn.getfsize(path)
+        if b or (size >= 0 and size <= 512*1024) then
+            remaining = remaining-1
+            local ok, content = pcall(read, path)
+            if ok and #content <= bytes_left and #content <= 512*1024 then
+                related[#related+1] = content
+                bytes_left = bytes_left-#content
+            end
+        end
+    end
+    if header then add(header) end
+    for path in pairs(buffers) do
+        if vim.startswith(path, root .. "/") and cpp_file(path) then add(path) end
+    end
+    local function visit(dir, depth)
+        for name, kind in vim.fs.dir(dir) do
+            if remaining <= 0 or bytes_left <= 0 then return end
+            local path = vim.fs.joinpath(dir, name)
+            if kind == "directory" and depth > 0 and not ignored_dir[name:lower()]
+                and name:sub(1,1) ~= "." and not name:match("^build[-_]") and not name:match("^cmake%-build") then
+                visit(path, depth-1)
+            elseif kind == "file" and cpp_file(name) then
+                add(path)
+            end
+        end
+    end
+    pcall(visit, root, 6)
+    return related
+end
+
+function M.check_metatypes(file, show_guide, header)
+    file = file or api.nvim_buf_get_name(0)
+    if file == "" or not cpp_file(file) then
+        if show_guide then warn("请从包含 connect 的 C++ 源文件或头文件运行") end
+        return 0
+    end
+    local ok, source = pcall(read, file)
+    if not ok then return 0 end
+    local meta = require("qt-assistant.core.metatypes")
+    local entries = (source:find("QueuedConnection", 1, true)
+        and meta.analyze(source, read_cpp_project(file, header))) or {}
+    local b = vim.fn.bufnr(file)
+    if b < 0 and #entries > 0 then b = vim.fn.bufadd(file) end
+    if b >= 0 then
+        meta_ns = meta_ns or api.nvim_create_namespace("qt-assistant-metatypes")
+        local diagnostics = {}
+        for _, entry in ipairs(entries) do
+            diagnostics[#diagnostics+1] = { lnum=entry.row-1, col=0, severity=vim.diagnostic.severity.WARN,
+                source="Qt Assistant", message=entry.type .. "：排队连接未找到显式元类型注册，运行 :QtCheckMetaTypes 查看指引" }
+        end
+        vim.diagnostic.set(meta_ns, b, diagnostics)
+    end
+    if #entries > 0 and show_guide then
+        vim.ui.select(entries, {
+            prompt="排队连接 · 选择参数查看注册方法",
+            format_item=function(entry) return ("L%d · %s · %s"):format(entry.row, entry.signal, entry.type) end,
+        }, function(entry)
+            if not entry then return end
+            local guide = api.nvim_create_buf(false, true)
+            api.nvim_buf_set_lines(guide, 0, -1, false, meta.instructions(entry))
+            vim.cmd("botright 12split")
+            api.nvim_win_set_buf(0, guide)
+            vim.bo[guide].bufhidden = "wipe"
+            vim.bo[guide].modifiable = false
+            vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer=guide, silent=true })
+        end)
+    elseif #entries > 0 then
+        warn(("有 %d 处排队连接需要核对元类型注册，运行 :QtCheckMetaTypes 查看指引"):format(#entries))
+    elseif show_guide then
+        info("未发现可确认的排队连接元类型注册风险（不代表运行时一定已注册）")
+    end
+    return #entries
+end
+
 function M.check(file)
     local data = M.collect_current(file)
     if not data then
         return -1
     end
+    M.check_metatypes(data.ctx.cpp, false, data.ctx.header)
     local missing = {}
     for _, entry in ipairs(data.entries) do
         if not entry.exists and not entry.lambda then

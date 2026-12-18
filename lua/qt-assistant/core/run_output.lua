@@ -151,7 +151,7 @@ local function spawn_gui(run, options)
         return false, ok and pid or handle
     end
     run.handle, run.pid = handle, pid
-    for _, pipe in ipairs(pipes) do
+    for stream, pipe in ipairs(pipes) do
         pipe:read_start(function(err, data)
             if not data or err then
                 if pipe:is_closing() then return end
@@ -161,7 +161,10 @@ local function spawn_gui(run, options)
                 return
             end
             vim.schedule(function()
-                if not leaving then send(run, (data:gsub("\r?\n", "\r\n"))) end
+                if not leaving then
+                    run.watch_meta(stream, data)
+                    send(run, (data:gsub("\r?\n", "\r\n")))
+                end
             end)
         end)
     end
@@ -192,6 +195,12 @@ start = function(request)
 
     local spec = request.spec
     local run = { buf = api.nvim_create_buf(false, true), spec = spec, running = true, waiters = {} }
+    local meta = require("qt-assistant.core.metatypes")
+    run.watch_meta = meta.runtime_watcher(function(t)
+        vim.schedule(function()
+            if not leaving and last == run then vim.notify(meta.runtime_message(t), vim.log.levels.WARN) end
+        end)
+    end)
     last = run
     show(run, not spec.gui)
     local options = { cwd = spec.cwd, env = { QT_FORCE_STDERR_LOGGING = "1", QT_LOGGING_TO_CONSOLE = "1" } }
@@ -200,12 +209,19 @@ start = function(request)
     end
     if spec.gui or #api.nvim_list_uis() == 0 then
         run.channel = api.nvim_open_term(run.buf, {})
-        local function append(_, data)
-            if data then send(run, table.concat(data, "\n"):gsub("\r?\n", "\r\n")) end
+        local function append(_, data, stream)
+            if not data then return end
+            local chunk = table.concat(data, "\n")
+            if chunk == "" then return end
+            run.watch_meta(stream or "stdout", chunk)
+            send(run, (chunk:gsub("\r?\n", "\r\n")))
         end
         options.on_stdout, options.on_stderr = append, append
     else
         options.term = true
+        options.on_stdout = function(_, data)
+            if data then run.watch_meta("stdout", table.concat(data, "\n")) end
+        end
     end
     options.on_exit = function(_, code) vim.schedule(function() complete(run, code) end) end
     local ok, id

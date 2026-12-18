@@ -78,6 +78,9 @@ local COMMAND_TARGETS = {
     QtCheckConnections = {
         { 'qt-assistant.core.events_manager', 'check' },
     },
+    QtCheckMetaTypes = {
+        { 'qt-assistant.core.events_manager', 'check_metatypes' },
+    },
     QtDisconnect = {
         { 'qt-assistant.core.events_manager', 'disconnect' },
     },
