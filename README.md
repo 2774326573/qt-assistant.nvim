@@ -65,6 +65,8 @@ use { '2774326573/qt-assistant.nvim', config = function() require('qt-assistant'
 :QtRun                            " run
 ```
 
+The project wizard offers CMake, xmake, or both. In a project with both build files, `:QtBuild` and `:QtDebug` ask which tool to use. `:QtRun` reuses that project's selection for the current Neovim session. An explicit `build_system` setting takes priority.
+
 Keymaps (Leader + q): `qa` main UI · `qp/qo` project · `qu/qe/qd` UI · `qb/qr` build/run.
 
 ## 📚 Documentation

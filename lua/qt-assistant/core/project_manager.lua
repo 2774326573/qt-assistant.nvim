@@ -482,7 +482,8 @@ function M.create_project_files(project_path, template_type, project_name, cxx_s
     -- Create files based on template
     local template = project_templates[template_type]
     for _, file_name in ipairs(template.files) do
-        local file_content = M.generate_template_file(file_name, template_type, template_vars)
+        local file_content = (file_name ~= 'CMakeLists.txt' or opts.generate_cmake ~= false)
+            and M.generate_template_file(file_name, template_type, template_vars)
         if file_content then
             if file_name == "CMakeLists.txt" and opts.build_system == "cmake" then
                 -- The root owns the compiler, toolchain and runtime for all modules.
@@ -524,8 +525,8 @@ function M.create_project_files(project_path, template_type, project_name, cxx_s
             test_cpp_template = is_app and "qt_test_app" or "qt_test_lib"
         end
 
-        local tests_cmake = templates.render_template(tests_cmake_template, template_vars)
-        if opts.build_system ~= "xmake" then
+        if opts.build_system ~= "xmake" and opts.generate_cmake ~= false then
+            local tests_cmake = templates.render_template(tests_cmake_template, template_vars)
             file_manager.write_file(tests_dir .. "/CMakeLists.txt", tests_cmake)
         end
 
@@ -649,15 +650,44 @@ function M.get_recommended_cxx_standard(qt_version)
     end
 end
 
--- Interactive project creation with C++ standard selection
-local function choose_new_build_system(project_name, template_type, standard, root, opts)
-    vim.ui.select({ "cmake", "xmake" }, { prompt = "选择工程构建系统（默认 CMake）" }, function(backend)
-        if not backend then return end
-        opts.build_system = backend
-        M.new_project(project_name, template_type, standard, root, opts)
+local function choose_project_options(project_name, template_type, target_root)
+    local systems = { 'CMake', 'xmake', 'CMake + xmake' }
+    if template_type == 'multi_project' then
+        systems = { 'CMake', 'xmake' }
+    end
+    vim.ui.select(systems, { prompt = 'Select build system:' }, function(build_system)
+        if not build_system then return end
+
+        vim.ui.select({ 'No tests', 'Qt Test', 'GoogleTest (gtest)' }, {
+            prompt = 'Select test framework:',
+        }, function(tests)
+            if not tests then return end
+
+            local cxx_options = {
+                { label = 'C++11 (Qt5 compatible)', value = '11' },
+                { label = 'C++14 (Qt5 compatible)', value = '14' },
+                { label = 'C++17 (Qt5/Qt6 compatible, recommended)', value = '17' },
+                { label = 'C++20 (Modern C++, Qt6 preferred)', value = '20' },
+                { label = 'C++23', value = '23' },
+            }
+            vim.ui.select(cxx_options, {
+                prompt = 'Select C++ standard:',
+                format_item = function(item) return item.label end,
+            }, function(item)
+                if not item then return end
+                M.new_project(project_name, template_type, item.value, target_root, {
+                    build_system = build_system ~= 'CMake + xmake' and build_system:lower() or nil,
+                    generate_cmake = build_system ~= 'xmake',
+                    generate_xmake = build_system ~= 'CMake',
+                    enable_tests = tests ~= 'No tests',
+                    test_framework = tests == 'GoogleTest (gtest)' and 'gtest' or 'qt',
+                })
+            end)
+        end)
     end)
 end
 
+-- Interactive project creation with C++ standard selection
 function M.new_project_interactive()
     local project_name = vim.fn.input("Project name: ")
     if project_name == "" then
@@ -695,55 +725,12 @@ function M.new_project_interactive()
             return
         end
         
-        local template_type = template_options[template_choice]
-
-        -- Test framework selection (right after template selection)
-        vim.ui.select({ 'No tests', 'Qt Test', 'GoogleTest (gtest)' }, {
-            prompt = 'Select test framework:'
-        }, function(choice)
-            local enable_tests = choice ~= 'No tests'
-            local test_framework = nil
-            if choice == 'Qt Test' then
-                test_framework = 'qt'
-            elseif choice == 'GoogleTest (gtest)' then
-                test_framework = 'gtest'
-            end
-
-            -- C++ standard selection (use vim.ui.select for better UI compatibility)
-            local cxx_options = {
-                { label = 'C++11 (Qt5 compatible)', value = '11' },
-                { label = 'C++14 (Qt5 compatible)', value = '14' },
-                { label = 'C++17 (Qt5/Qt6 compatible, recommended)', value = '17' },
-                { label = 'C++20 (Modern C++, Qt6 preferred)', value = '20' },
-                { label = 'C++23 (Latest standard)', value = '23' },
-            }
-
-            vim.ui.select(cxx_options, {
-                prompt = 'Select C++ standard:',
-                format_item = function(item)
-                    return item.label
-                end
-            }, function(item)
-                local cxx_standard = (item and item.value) or '17'
-
-                vim.notify(string.format(
-                    "Creating %s project '%s' in %s with C++%s%s",
-                    template_type,
-                    project_name,
-                    target_root,
-                    cxx_standard,
-                    enable_tests and (" + " .. (test_framework == 'gtest' and 'gtest' or 'QtTest')) or ""
-                ), vim.log.levels.INFO)
-
-                return choose_new_build_system(project_name, template_type, cxx_standard, target_root,
-                    { enable_tests = enable_tests, test_framework = test_framework })
-            end)
-        end)
+        choose_project_options(project_name, template_options[template_choice], target_root)
     end)
 end
 
 -- Semi-interactive: user provides project_name and template_type, we still prompt
--- for location, test framework, and C++ standard.
+-- for location, build system, test framework, and C++ standard.
 function M.new_project_interactive_preset(project_name, template_type)
     if not project_name or project_name == "" then
         vim.notify("Project name is required", vim.log.levels.ERROR)
@@ -768,47 +755,7 @@ function M.new_project_interactive_preset(project_name, template_type)
 
         local target_root = dir_input ~= '' and vim.fs.normalize(dir_input) or base_dir
 
-        vim.ui.select({ 'No tests', 'Qt Test', 'GoogleTest (gtest)' }, {
-            prompt = 'Select test framework:'
-        }, function(choice)
-            local enable_tests = choice ~= 'No tests'
-            local test_framework = nil
-            if choice == 'Qt Test' then
-                test_framework = 'qt'
-            elseif choice == 'GoogleTest (gtest)' then
-                test_framework = 'gtest'
-            end
-
-            -- C++ standard selection (use vim.ui.select for better UI compatibility)
-            local cxx_options = {
-                { label = 'C++11 (Qt5 compatible)', value = '11' },
-                { label = 'C++14 (Qt5 compatible)', value = '14' },
-                { label = 'C++17 (Qt5/Qt6 compatible, recommended)', value = '17' },
-                { label = 'C++20 (Modern C++, Qt6 preferred)', value = '20' },
-                { label = 'C++23 (Latest standard)', value = '23' },
-            }
-
-            vim.ui.select(cxx_options, {
-                prompt = 'Select C++ standard:',
-                format_item = function(item)
-                    return item.label
-                end
-            }, function(item)
-                local cxx_standard = (item and item.value) or '17'
-
-                vim.notify(string.format(
-                    "Creating %s project '%s' in %s with C++%s%s",
-                    template_type,
-                    project_name,
-                    target_root,
-                    cxx_standard,
-                    enable_tests and (" + " .. (test_framework == 'gtest' and 'gtest' or 'QtTest')) or ""
-                ), vim.log.levels.INFO)
-
-                return choose_new_build_system(project_name, template_type, cxx_standard, target_root,
-                    { enable_tests = enable_tests, test_framework = test_framework })
-            end)
-        end)
+        choose_project_options(project_name, template_type, target_root)
     end)
 end
 

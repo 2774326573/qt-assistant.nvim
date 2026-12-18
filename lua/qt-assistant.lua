@@ -175,34 +175,16 @@ end
 
 -- Quick build and run (NF5 optimization)
 function M.quick_build_and_run()
-	vim.notify("🚀 Quick Build & Run...", vim.log.levels.INFO)
-	
 	local build_manager = require("qt-assistant.core.build_manager")
-	
-	-- Build first, then run on success
-	vim.schedule(function()
-		local original_notify = vim.notify
-		local build_success = false
-		
-		-- Override notify to catch build completion
-		vim.notify = function(msg, level)
-			original_notify(msg, level)
-			if msg:match("Build completed successfully") then
-				build_success = true
-				vim.schedule(function()
-					vim.notify("⚡ Auto-running project...", vim.log.levels.INFO)
+	build_manager.select_build_system(function()
+		local root = require('qt-assistant.core.config').get().project_root
+		build_manager.build_project(nil, {
+			on_success = function()
+				if require('qt-assistant.core.config').get().project_root == root then
 					build_manager.run_project()
-				end)
-			end
-		end
-		
-		-- Start build
-		build_manager.build_project()
-		
-		-- Restore original notify after 10 seconds
-		vim.defer_fn(function()
-			vim.notify = original_notify
-		end, 10000)
+				end
+			end,
+		})
 	end)
 end
 
@@ -583,7 +565,9 @@ end
 -- Build Management
 function M.build_project(build_type)
 	local build_manager = require("qt-assistant.core.build_manager")
-	build_manager.build_project(build_type)
+	return build_manager.select_build_system(function()
+		return build_manager.build_project(build_type)
+	end)
 end
 
 function M.select_build_mode()

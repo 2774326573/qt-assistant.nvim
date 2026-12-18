@@ -113,11 +113,14 @@ function M.make_finder()
             return direct
         end
         for _, path in ipairs(extra_candidate_paths(name)) do
-            if vim.fn.executable(path) == 1 or vim.fn.filereadable(path) == 1 then
+            -- On Windows, executable() may match a .cmd shim even when the
+            -- extensionless path itself does not exist.
+            if vim.fn.filereadable(path) == 1 then
                 return path
             end
         end
-        return nil
+        local resolved = vim.fn.exepath(name)
+        return resolved ~= '' and resolved or nil
     end
 end
 
@@ -140,8 +143,9 @@ end
 
 function M.resolve_program(build_type)
     local build_manager = require('qt-assistant.core.build_manager')
-    return build_manager.find_project_executable(build_type
-        or require('qt-assistant.core.build_mode').get(project_root()))
+    local root = project_root()
+    build_type = build_type or require('qt-assistant.core.build_mode').get(root)
+    return build_manager.find_project_executable(build_type, root, nil, { xmake_debug_only = build_type == 'Debug' })
 end
 
 local function upsert_config(dap, filetype, config)
@@ -422,8 +426,16 @@ local function start_session(request, pid)
         local mode = require('qt-assistant.core.build_mode').get(project_root())
         vim.notify('Debug executable not found. Building the ' .. mode .. ' configuration, then starting the debugger.', vim.log.levels.INFO)
         local build_manager = require('qt-assistant.core.build_manager')
+        local root = project_root()
+        local build_system = build_manager.detect_build_system(root)
         build_manager.build_project(mode, {
+            project_root = root,
+            build_system = build_system,
+            xmake_debug = mode == 'Debug' and build_system == 'xmake',
             on_success = function()
+                if project_root() ~= root or build_manager.detect_build_system(root) ~= build_system then
+                    return
+                end
                 local built = M.resolve_program(mode)
                 if not built then
                     vim.notify('Build finished but no executable was found.', vim.log.levels.ERROR)
@@ -445,7 +457,9 @@ local function start_session(request, pid)
 end
 
 function M.debug_application()
-    return start_session('launch')
+    return require('qt-assistant.core.build_manager').select_build_system(function()
+        return start_session('launch')
+    end)
 end
 
 function M.attach_to_process()

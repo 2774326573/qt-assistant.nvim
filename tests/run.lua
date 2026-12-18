@@ -338,6 +338,17 @@ check('linux prefers gdb over codelldb', function()
     eq(lldb.setupCommands, nil)
 end)
 
+check('Qt debug finds the CMake project binary when the folder has a different name', function()
+    local project = temp_dir('cmake-project-folder')
+    local exe = require('qt-assistant.core.system').get_os() == 'windows' and 'QtProbe.exe' or 'QtProbe'
+    local program = project .. '/build/Debug/' .. exe
+    write_file(project .. '/CMakeLists.txt', { 'project(QtProbe)' })
+    write_file(project .. '/build/CMakeCache.txt', { 'CMAKE_PROJECT_NAME:STATIC=QtProbe' })
+    write_file(program, { 'test binary' })
+    require('qt-assistant.core.config').setup({ project_root = project, enable_default_keymaps = false })
+    eq(require('qt-assistant.core.debug').resolve_program('Debug'), program)
+end)
+
 check('registered commands resolve to real functions', function()
     vim.g.loaded_qt_assistant = nil
     vim.cmd('runtime plugin/qt-assistant.lua')
@@ -432,6 +443,155 @@ check('build system detection prefers cmake, then qmake, then xmake', function()
     eq(project_manager.detect_project_type(xmake_dir), 'xmake')
     eq(project_manager.detect_project_type(cmake_dir), 'cmake')
     eq(project_manager.detect_project_type(qmake_dir), 'qmake')
+end)
+
+check('interactive Qt creation uses the selected build files', function()
+    local project_manager = require('qt-assistant.core.project_manager')
+    local base = temp_dir('build-system-template')
+    local original_input, original_select = vim.ui.input, vim.ui.select
+    local cases = {
+        { name = 'CMakeOnly', choice = 1, cmake = 1, xmake = 0 },
+        { name = 'XmakeOnly', choice = 2, cmake = 0, xmake = 1 },
+        { name = 'Both', choice = 3, cmake = 1, xmake = 1 },
+        { name = 'Cancelled', cmake = 0, xmake = 0 },
+    }
+    local ok, err = pcall(function()
+        for _, case in ipairs(cases) do
+            local picker_shown = false
+            vim.ui.input = function(_, done) done(base) end
+            vim.ui.select = function(items, opts, done)
+                if opts.prompt:lower():find('build system', 1, true) then
+                    picker_shown = true
+                    eq(#items, 3)
+                    done(case.choice and items[case.choice], case.choice)
+                else
+                    local index = opts.prompt:find('C++', 1, true) and 3 or (case.choice == 2 and 2 or 1)
+                    done(items[index], index)
+                end
+            end
+            project_manager.new_project_interactive_preset(case.name, 'console_app')
+            truthy(picker_shown, 'the project wizard must ask for a build system')
+            local dir = base .. '/' .. case.name
+            eq(vim.fn.filereadable(dir .. '/CMakeLists.txt'), case.cmake)
+            eq(vim.fn.filereadable(dir .. '/xmake.lua'), case.xmake)
+            if case.choice == 2 then
+                eq(vim.fn.filereadable(dir .. '/app/tests/test_basic.cpp'), 1)
+                eq(vim.fn.filereadable(dir .. '/app/tests/CMakeLists.txt'), 0)
+            end
+            eq(vim.fn.isdirectory(dir), case.choice and 1 or 0)
+        end
+    end)
+    vim.ui.input, vim.ui.select = original_input, original_select
+    if not ok then error(err) end
+end)
+
+check('QtBuild selects a backend for the current project and lets the user cancel', function()
+    local dir = temp_dir('build-system-picker')
+    local single = temp_dir('build-system-single')
+    for _, project in ipairs({ dir, single }) do
+        write_file(project .. '/CMakeLists.txt', { 'project(Demo)' })
+    end
+    write_file(dir .. '/xmake.lua', { 'target("Demo")' })
+    write_file(dir .. '/build/CMakeCache.txt', { 'CMAKE_PROJECT_NAME:STATIC=Demo' })
+    local os = require('qt-assistant.core.system').get_os()
+    local os_dir = ({ windows = 'windows', macos = 'macosx', linux = 'linux' })[os] or 'linux'
+    local suffix = os == 'windows' and '.exe' or ''
+    local cmake_exe = dir .. '/build/Debug/Demod' .. suffix
+    local xmake_exe = dir .. '/build/' .. os_dir .. '/x86_64/debug/Demo' .. suffix
+    write_file(cmake_exe, { '' })
+    write_file(xmake_exe, { '' })
+    local config = require('qt-assistant.core.config')
+    local manager = require('qt-assistant.core.build_manager')
+    local original_cmake, original_xmake, original_select = manager.build_with_cmake_async, manager.build_with_xmake_async, vim.ui.select
+    local builds, picks = {}, 0
+    local chosen = 2
+    manager.build_with_cmake_async = function() builds[#builds + 1] = 'cmake' end
+    manager.build_with_xmake_async = function() builds[#builds + 1] = 'xmake' end
+    vim.ui.select = function(items, _, done)
+        picks = picks + 1
+        done(chosen and items[chosen], chosen)
+    end
+    local ok, err = pcall(function()
+        config.setup({ project_root = dir })
+        vim.cmd.QtBuild()
+        truthy(vim.wait(1000, function() return #builds == 1 end))
+        eq(builds[1], 'xmake')
+        eq(manager.detect_build_system(dir), 'xmake')
+        eq(manager.find_project_executable('Debug'), xmake_exe)
+        eq(manager.detect_build_system(single), 'cmake')
+        chosen = nil
+        vim.cmd.QtBuild()
+        vim.wait(50, function() return false end)
+        eq(#builds, 1, 'cancelling must not start a build')
+        chosen = 1
+        vim.cmd.QtBuild()
+        truthy(vim.wait(1000, function() return #builds == 2 end))
+        eq(builds[2], 'cmake')
+        eq(manager.find_project_executable('Debug'), cmake_exe)
+        config.setup({ project_root = single })
+        vim.cmd.QtBuild()
+        truthy(vim.wait(1000, function() return #builds == 3 end))
+        eq(builds[3], 'cmake')
+        eq(picks, 3, 'single-backend projects should build without a prompt')
+        config.setup({ project_root = dir, build_system = 'xmake' })
+        vim.cmd.QtBuild()
+        truthy(vim.wait(1000, function() return #builds == 4 end))
+        eq(builds[4], 'xmake')
+        eq(picks, 3, 'an explicit build system should take priority')
+    end)
+    manager.build_with_cmake_async, manager.build_with_xmake_async, vim.ui.select = original_cmake, original_xmake, original_select
+    if not ok then error(err) end
+end)
+
+check('QtDebug picks the selected backend and builds a missing xmake Debug executable', function()
+    local root = temp_dir('debug-build-system-picker')
+    local os = require('qt-assistant.core.system').get_os()
+    local os_dir = ({ windows = 'windows', macos = 'macosx', linux = 'linux' })[os] or 'linux'
+    local suffix = os == 'windows' and '.exe' or ''
+    local xmake_root = root .. '/build/' .. os_dir .. '/x86_64'
+    local cmake_program = root .. '/build/Debug/Demod' .. suffix
+    local xmake_program = xmake_root .. '/debug/Demo' .. suffix
+    write_file(root .. '/CMakeLists.txt', { 'project(Demo)' })
+    write_file(root .. '/xmake.lua', { 'target("Demo")' })
+    write_file(root .. '/build/CMakeCache.txt', { 'CMAKE_PROJECT_NAME:STATIC=Demo' })
+    write_file(cmake_program, { '' })
+    write_file(xmake_root .. '/release/Demo' .. suffix, { '' })
+    require('qt-assistant.core.config').setup({ project_root = root })
+
+    local manager = require('qt-assistant.core.build_manager')
+    local debugger = require('qt-assistant.core.debug')
+    local original_build, original_status, original_toolchain, original_select =
+        manager.build_with_xmake_async, debugger.dap_status, debugger.toolchain, vim.ui.select
+    local launched, builds = {}, {}
+    local chosen = 2
+    local dap = { adapters = {}, configurations = {}, run = function(opts) launched[#launched + 1] = opts.program end }
+    debugger.dap_status = function() return true, dap end
+    debugger.toolchain = function() return { selected = 'codelldb', selected_path = '/codelldb' } end
+    vim.ui.select = function(items, _, done) done(chosen and items[chosen], chosen) end
+    manager.build_with_xmake_async = function(_, build_type, opts)
+        builds[#builds + 1] = { build_type, opts.xmake_debug }
+        write_file(xmake_program, { '' })
+        opts.on_success()
+    end
+
+    local ok, err = pcall(function()
+        vim.cmd.QtDebug()
+        truthy(vim.wait(1000, function() return #launched > 0 end))
+        eq(launched[1], xmake_program)
+        eq(#builds, 1)
+        eq(builds[1][1], 'Debug')
+        eq(builds[1][2], true)
+        chosen = 1
+        vim.cmd.QtDebug()
+        eq(launched[2], cmake_program)
+        chosen = nil
+        vim.cmd.QtDebug()
+        eq(#launched, 2, 'cancelling must not launch anything')
+        eq(#builds, 1, 'cancelling must not start a build')
+    end)
+    manager.build_with_xmake_async, debugger.dap_status, debugger.toolchain, vim.ui.select =
+        original_build, original_status, original_toolchain, original_select
+    if not ok then error(err) end
 end)
 
 check('xmake build, clean, install, and run argv', function()
@@ -868,10 +1028,10 @@ end)
 check('xmake executable lookup and project generation', function()
     local dir = temp_dir('xmake-gen')
     local project_root = dir .. '/generated'
-    local windows = vim.fn.has('win32') == 1
-    local output = project_root .. (windows and '/build/windows/x64/debug' or '/build/linux/x86_64/debug')
-    vim.fn.mkdir(output, 'p')
-    local exe = output .. (windows and '/WidgetDemo.exe' or '/WidgetDemo')
+    local os = require('qt-assistant.core.system').get_os()
+    local os_dir = ({ windows = 'windows', macos = 'macosx', linux = 'linux' })[os] or 'linux'
+    local suffix = os == 'windows' and '.exe' or ''
+    local exe = project_root .. '/build/' .. os_dir .. (os == 'windows' and '/x64' or '/x86_64') .. '/debug/WidgetDemo' .. suffix
     write_file(exe, { '' })
     vim.fn.setfperm(exe, 'rwxr-xr-x')
 

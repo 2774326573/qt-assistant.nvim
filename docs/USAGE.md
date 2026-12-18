@@ -87,10 +87,14 @@ Requires [nvim-dap](https://github.com/mfussenegger/nvim-dap) (bundled with Lazy
 
 ```vim
 :QtDebugSetup    " one-time init and self-check
-:QtDebug         " build Debug config and start a session
+:QtDebug         " select the build system and start a Debug session
 :QtDebugAttach   " attach to a running process
 :QtDebugStatus   " inspect debug configuration
 ```
+
+Open the project with `:QtOpenProject` or launch Neovim from its root. Set a breakpoint with `<leader>db`, then run `:QtDebug`. If both CMake and xmake files exist, pick the build system in the menu. Use `F10` to step over, `F11` to step in, and `F5` to continue.
+
+Use `q` or `Esc` to close Qt Assistant's menu and help windows. To stop a debug session you launched, run `:lua require('dap').terminate()`. To detach and leave an attached process running, run `:lua require('dap').disconnect({ terminateDebuggee = false })`. Use `:QtDoctor`, `:QtDebugStatus`, and `:DapShowLog` to inspect the toolchain, debug target, and adapter log.
 
 - Adapter priority (Windows): CodeLLDB → `cppvsdbg`(OpenDebugAD7) → LLDB → GDB; Linux: GDB 14+ DAP by default
 - cdb is probed only; it cannot be driven by nvim-dap and opens in a terminal instead
@@ -99,8 +103,9 @@ Requires [nvim-dap](https://github.com/mfussenegger/nvim-dap) (bundled with Lazy
 
 ## xmake support
 
-`:QtBuild/QtRun/QtClean/QtInstall` use `xmake.lua` automatically when the project has no
-`CMakeLists.txt` and no `*.pro`; force with `build_system = "xmake"`. Generate the file:
+The interactive `:QtNewProject` wizard can generate a CMake project, an xmake project, or both. `:QtBuild` and `:QtDebug` ask which tool to use when both build files exist. `:QtRun`, `:QtClean`, and `:QtInstall` use that project's selection for the current session. Set `build_system = "xmake"` to select xmake explicitly.
+
+You can also generate both files with the command below.
 
 ```vim
 :QtNewProject MyApp widget_app 17 xmake

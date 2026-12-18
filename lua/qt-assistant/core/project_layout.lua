@@ -29,8 +29,15 @@ local function preference_path(root)
     return vim.fs.joinpath(vim.fn.stdpath("state"), "qt-assistant", "build-systems", vim.fn.sha256(key))
 end
 
+local session_backends = {}
+function M.select_for_session(root, backend)
+    session_backends[vim.fs.normalize(root)] = backend
+end
+
 function M.preference(root)
     if not M.has_both(root) then return nil end
+    local selected = session_backends[vim.fs.normalize(root)]
+    if selected then return selected end
     local path = preference_path(root)
     if vim.fn.filereadable(path) ~= 1 then return nil end
     local value = vim.fn.readfile(path, "", 1)[1]
@@ -148,6 +155,7 @@ function M.choose_backend(root, callback, requested)
             vim.notify("无法保存工程的构建系统选择。", vim.log.levels.ERROR)
             return
         end
+        M.select_for_session(root, nil)
         if callback then callback(backend) end
     end
     if requested and requested ~= "" then return select_backend(requested:lower()) end

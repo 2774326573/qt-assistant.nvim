@@ -28,15 +28,26 @@ local function project_has_build_file(project_root, kind)
     return false
 end
 
+local function configured_build_system(project_root)
+    local prefer = get_config().build_system
+    if prefer and project_has_build_file(project_root, prefer) then
+        return prefer
+    end
+end
+
 -- Detect build system.
 -- Auto order preserves existing projects: CMake, then qmake, then xmake.
 -- config.build_system = "cmake"|"qmake"|"xmake" forces that system when its file exists.
 function M.detect_build_system(project_root)
     project_root = project_root or get_config().project_root
 
-    local prefer = require("qt-assistant.core.project_layout").preference(project_root) or get_config().build_system
-    if prefer and prefer ~= "" and prefer ~= "auto" and project_has_build_file(project_root, prefer) then
-        return prefer
+    local configured = configured_build_system(project_root)
+    if configured then
+        return configured
+    end
+    local selected = require("qt-assistant.core.project_layout").preference(project_root)
+    if selected and project_has_build_file(project_root, selected) then
+        return selected
     end
 
     if project_has_build_file(project_root, "cmake") then
@@ -48,6 +59,20 @@ function M.detect_build_system(project_root)
     end
 
     return nil
+end
+
+function M.select_build_system(callback)
+    local root = get_config().project_root
+    if configured_build_system(root) or not project_has_build_file(root, 'cmake')
+        or not project_has_build_file(root, 'xmake') then
+        return callback()
+    end
+
+    vim.ui.select({ 'CMake', 'xmake' }, { prompt = 'Select build system:' }, function(choice)
+        if not choice or get_config().project_root ~= root then return end
+        require("qt-assistant.core.project_layout").select_for_session(root, choice:lower())
+        callback()
+    end)
 end
 
 function M.xmake_mode(build_type)
@@ -1307,25 +1332,48 @@ function M.xmake_target_names(project_root)
     return names
 end
 
-function M.find_project_executable(build_type, project_root, build_system)
+function M.find_project_executable(build_type, project_root, build_system, opts)
     local root = project_root or get_config().project_root
     local system = require('qt-assistant.core.system')
     local names = { vim.fn.fnamemodify(root, ":t") }
-    for _, target in ipairs(M.xmake_target_names(root)) do
-        table.insert(names, target)
+    local dual = project_has_build_file(root, 'cmake') and project_has_build_file(root, 'xmake')
+    build_system = build_system or M.detect_build_system(root)
+    local use_xmake = build_system == 'xmake'
+    local xmake_debug_only = use_xmake and opts and opts.xmake_debug_only
+    local xmake_layout_only = use_xmake and (dual or xmake_debug_only)
+    if use_xmake or not dual then
+        vim.list_extend(names, M.xmake_target_names(root))
     end
 
     local exe_suffix = system.get_os() == "windows" and ".exe" or ""
-    local backend = build_system or M.detect_build_system(root)
+    local backend = build_system
     local build_dir = require("qt-assistant.core.project_layout").build_dir(root, backend)
+    -- Older dual projects placed CMakeCache.txt in build/ before the split.
+    if backend == "cmake" and dual and vim.fn.filereadable(build_dir .. "/CMakeCache.txt") == 0
+        and vim.fn.isdirectory(build_dir .. "/bin") == 0
+        and vim.fn.filereadable(root .. "/build/CMakeCache.txt") == 1 then
+        build_dir = root .. "/build"
+    end
+    local cmake_cache = build_dir .. "/CMakeCache.txt"
+    if build_system == 'cmake' and vim.fn.filereadable(cmake_cache) == 1 then
+        for _, line in ipairs(vim.fn.readfile(cmake_cache)) do
+            local name = line:match('^CMAKE_PROJECT_NAME:[^=]+=([^/\\]+)$')
+            if name then
+                table.insert(names, name)
+                break
+            end
+        end
+    end
     local mode = M.xmake_mode(build_type or M._last_build_type)
     local last = M._last_xmake
     if backend == "xmake" and last and last.root == root and last.mode == mode and vim.fn.filereadable(last.exe) == 1 then
         return last.exe
     end
     local os_dir = ({ windows = "windows", macos = "macosx", linux = "linux" })[system.get_os()] or "linux"
+    local xmake_dir = build_dir .. '/' .. os_dir
+    local xmake_prefix = vim.fs.normalize(xmake_dir) .. '/'
     local archs = { "x86_64", "arm64", "i386", "aarch64", "x64", "x86" }
-    local modes = { mode, "debug", "release", "releasedbg" }
+    local modes = xmake_debug_only and { mode } or { mode, "debug", "release", "releasedbg" }
 
     local function exists(path)
         return vim.fn.filereadable(path) == 1 or vim.fn.executable(path) == 1
@@ -1354,7 +1402,7 @@ function M.find_project_executable(build_type, project_root, build_system)
         if not seen[name] then
             seen[name] = true
             local exe = name .. exe_suffix
-            local candidates = {
+            local candidates = not xmake_layout_only and {
                 build_dir .. "/" .. exe,
                 build_dir .. "/" .. (mode == "debug" and "Debug" or "Release") .. "/" .. exe,
                 build_dir .. "/Debug/" .. exe,
@@ -1364,10 +1412,12 @@ function M.find_project_executable(build_type, project_root, build_system)
                 build_dir .. "/bin/" .. (mode == "debug" and "Debug" or "Release") .. "/" .. exe,
                 build_dir .. "/bin/Debug/" .. exe,
                 build_dir .. "/bin/Release/" .. exe,
-            }
-            for _, m in ipairs(modes) do
-                for _, arch in ipairs(archs) do
-                    table.insert(candidates, string.format("%s/%s/%s/%s/%s", build_dir, os_dir, arch, m, exe))
+            } or {}
+            if not dual or use_xmake then
+                for _, m in ipairs(modes) do
+                    for _, arch in ipairs(archs) do
+                        table.insert(candidates, string.format("%s/%s/%s/%s", xmake_dir, arch, m, exe))
+                    end
                 end
             end
             for _, path in ipairs(candidates) do
@@ -1375,10 +1425,15 @@ function M.find_project_executable(build_type, project_root, build_system)
                     return path
                 end
             end
-            local matches = vim.fn.glob(build_dir .. "/**/" .. exe, false, true)
+            local search_dir = xmake_layout_only and xmake_dir or build_dir
+            local matches = vim.fn.glob(search_dir .. "/**/" .. exe, false, true)
             if type(matches) == "table" then
                 for _, path in ipairs(matches) do
-                    if exists(path) then
+                    local normalized = vim.fs.normalize(path)
+                    local is_xmake_output = vim.startswith(normalized, xmake_prefix)
+                    local is_debug_output = not xmake_debug_only
+                        or normalized:sub(#xmake_prefix + 1):find('/' .. mode .. '/', 1, true)
+                    if is_debug_output and (not dual or use_xmake or not is_xmake_output) and exists(path) then
                         return path
                     end
                 end
