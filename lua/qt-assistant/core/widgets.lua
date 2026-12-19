@@ -788,6 +788,9 @@ function M.insert()
     end
 
     local function start(mode)
+        if mode == "dynamic" or mode == "loader" then
+            return require("qt-assistant.core.dynamic_widgets").open(ctx, CATALOG, custom_kinds(ctx), mode)
+        end
         local state = { mode = mode, name = "", text = "", width = "", height = "", tooltip = "" }
         if mode == "cpp" then
             -- C++ 模式需要 ctx.items 供父容器枚举
@@ -798,15 +801,14 @@ function M.insert()
 
     local has_ui = (ctx.xml or "") ~= ""
     local has_setup = ctx.source:match("setupUi%s*%(%s*this%s*%)") ~= nil
-    if not has_ui then
-        return start("cpp")
-    end
     local options = {
-        { mode = "ui", label = "修改 .ui 文件（" .. vim.fs.basename(ctx.ui) .. "，Designer 兼容）" },
         { mode = "cpp", label = "直接生成 C++ 代码（new + addWidget）" },
+        { mode = "dynamic", label = "动态创建控件或页面（启动 / 信号 / 页面切换）" },
+        { mode = "loader", label = "加载外部 .ui 文件（QUiLoader，需链接 Qt UiTools）" },
     }
-    if not has_setup then
-        return start("ui")
+    if has_ui then
+        if not has_setup then return start("ui") end
+        table.insert(options, 1, { mode = "ui", label = "修改 .ui 文件（" .. vim.fs.basename(ctx.ui) .. "，Designer 兼容）" })
     end
     vim.ui.select(options, { prompt = "选择生成方式", format_item = function(o) return o.label end },
     function(sel)
@@ -836,7 +838,7 @@ local function render(bufnr)
         lines[#lines + 1] = ("%s%s%s  (%s:%d)"):format(("  "):rep(item.depth or 0), display, extra, item.kind, item.start_line)
     end
     lines[#lines + 1] = ""
-    lines[#lines + 1] = "Enter 定位   a 添加   e 属性   r 重命名   m 移动   c 复制   d 删除   b 绑定   k 检查   q 关闭"
+    lines[#lines + 1] = "Enter 定位   a 添加   g 动态管理   e 属性   r 重命名   m 移动   c 复制   d 删除   b 绑定   k 检查   q 关闭"
     api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
     vim.bo[bufnr].modified = false
     state.row_map = row_map
@@ -1040,6 +1042,15 @@ function M.show(file)
         vim.cmd("close")
         M.insert()
     end, { buffer = bufnr, desc = "插入控件（向导）" })
+    vim.keymap.set("n", "g", function()
+        if not ctx.cpp then return warn("动态管理需要配套 C++ 源文件") end
+        local selected = entry_at_cursor(bufnr)
+        vim.cmd("close")
+        local fresh = require("qt-assistant.core.connections").session(ctx.cpp)
+        if fresh then
+            require("qt-assistant.core.dynamic_widgets").open(fresh, CATALOG, custom_kinds(fresh), "manage", selected)
+        end
+    end, { buffer = bufnr, desc = "动态创建、替换或移除控件" })
     vim.keymap.set("n", "e", function()
         local entry = entry_at_cursor(bufnr)
         if entry then
