@@ -477,6 +477,7 @@ end
 --- 步骤 3：父容器（.ui 树 / cpp 布局对象）+ 网格行列
 function choose_parent(ctx, state, back)
     local parents = {}
+    local ui_ref, ui_row, inline
     if state.mode == "ui" then
         local tree = M.collect_tree(ctx.xml)
         for i, item in ipairs(tree) do
@@ -489,7 +490,7 @@ function choose_parent(ctx, state, back)
                 if tree[j].depth <= item.depth then break end
                 if tree[j].depth == item.depth + 1 and tree[j].element == "layout" then existing_layout = true end
             end
-            if item.container and not item.spacer and not item.self_closing
+            if item.container and not item.spacer and (not item.self_closing or item.kind == "QWidget")
                 and not (layout_types[state.kind] and (special or existing_layout))
                 and not (item.kind == "QScrollArea" and owns_child)
                 and item.kind ~= "QMainWindow" then
@@ -497,16 +498,18 @@ function choose_parent(ctx, state, back)
             end
         end
     else
-        local ui_ref, ui_row
         for i, line in ipairs(vim.split(ctx.source, "\n", { plain = true })) do
-            local found = line:match("([%w_]+%s*[%-%>%.]+)%s*setupUi%s*%(%s*this%s*%)")
-            if found and line:match(";%s*$") then ui_ref, ui_row = found:gsub("%s+", ""), i; break end
+            local found, tail = line:match("([%w_]+%s*[%-%>%.]+)%s*setupUi%s*%(%s*this%s*%)%s*;%s*(.*)$")
+            if found and not line:match("^%s*/") and (tail == "" or tail == "}") then
+                ui_ref, ui_row, inline = found:gsub("%s+", ""), i, tail == "}"
+                break
+            end
         end
         if ui_ref then
             for _, item in ipairs(M.collect_tree(ctx.xml)) do
                 if item.name and layout_types[item.kind] then
                     local expr = ui_ref .. item.name
-                    parents[#parents + 1] = { path = expr, kind = item.kind, cpp_expr = expr, row = ui_row }
+                    parents[#parents + 1] = { path = expr, kind = item.kind, cpp_expr = expr, row = ui_row, inline = inline }
                 end
             end
         end
@@ -518,10 +521,6 @@ function choose_parent(ctx, state, back)
             end
         end
     end
-    if #parents == 0 then
-        return warn(state.mode == "ui" and ".ui 中没有可用容器" or "源码中没有可用的布局对象（先创建布局或改用 .ui 模式）")
-    end
-
     local function proceed(parent)
         state.parent = parent
         if parent.kind:match("Grid") or parent.kind:match("Form") then
@@ -540,6 +539,48 @@ function choose_parent(ctx, state, back)
         choose_binding(ctx, state, back)
     end
 
+    if #parents == 0 then
+        if state.mode == "ui" then return warn(".ui 中没有可用容器") end
+        local options, host = {}
+        local tree = M.collect_tree(ctx.xml or "")
+        local root = tree[1]
+        if ui_row and root and not ctx.source:match("setLayout%s*%(") then
+            if root.kind == "QMainWindow" then
+                for _, item in ipairs(tree) do
+                    if item.depth == 1 and item.kind == "QWidget" and item.name then
+                        host = ui_ref .. item.name
+                        break
+                    end
+                end
+            elseif root.kind == "QWidget" or root.kind == "QDialog" then
+                host = "this"
+            end
+            for _, item in ipairs(tree) do
+                if item.element == "layout" then host = nil end
+            end
+        end
+        if host then
+            for _, layout in ipairs(LAYOUTS) do
+                if layout_types[layout.kind] and layout.kind ~= "QFormLayout" then
+                    table.insert(options, { kind = layout.kind, label = "创建" .. layout.label .. " → " .. host })
+                end
+            end
+        end
+        if root and ctx.ui then table.insert(options, { label = "切换到 .ui 模式" }) end
+        if #options == 0 then return warn("无法确定布局的父窗口，请先创建布局") end
+        return vim.ui.select(options, { prompt = "3/5 无可用布局", format_item = function(o) return o.label end },
+            function(choice)
+                if not choice then return end
+                if not choice.kind then
+                    state.mode = "ui"
+                    return choose_parent(ctx, state, back)
+                end
+                local name = "widgetLayout"
+                while name == state.name or ctx.source:find(name, 1, true) do name = name .. "2" end
+                proceed({ path = choice.label, kind = choice.kind, cpp_expr = name, row = ui_row,
+                    inline = inline, new_host = host })
+            end)
+    end
     local options = {}
     for _, item in ipairs(parents) do
         options[#options + 1] = {
@@ -598,6 +639,10 @@ function confirm_and_apply(ctx, state, back)
         widget_lines = build_ui_lines(state.kind, props, state.parent, state.grid_row, state.grid_col)
     else
         widget_lines, var = build_cpp_lines(state.kind, props, state.parent.cpp_expr, state.parent.kind, state.grid_row, state.grid_col)
+        if state.parent.new_host then
+            table.insert(widget_lines, 1, ("auto *%s = new %s(%s);"):format(
+                state.parent.cpp_expr, state.parent.kind, state.parent.new_host))
+        end
     end
 
     local xaml_buf = editable(state.mode == "ui" and ctx.ui or ctx.cpp)
@@ -624,6 +669,11 @@ function confirm_and_apply(ctx, state, back)
         for _, line in ipairs(widget_lines) do
             indented[#indented + 1] = indent .. line
         end
+        if state.parent.self_closing then
+            if not slice[1]:match("^%s*<widget[^>]*/>%s*$") then return warn("请先在 Designer 中展开容器") end
+            slice[1] = slice[1]:gsub("/>%s*$", ">")
+            slice[2] = slice[1]:match("^%s*") .. "</widget>"
+        end
         local last = slice[#slice]
         if last:match("^%s*</") then
             local out = {}
@@ -640,14 +690,19 @@ function confirm_and_apply(ctx, state, back)
             insert_row = replace_end + 1
         end
         state.replace = { start = replace_start, stop = replace_end, lines = widget_lines,
-            child_start = replace_start + #slice, child_end = replace_start + #slice - 2 + #indented }
+            child_start = insert_row - 1, child_end = insert_row - 2 + #indented }
     else
         local anchor = state.parent.row
         if not anchor or not cur_lines[anchor] then return warn("无法定位父布局的创建位置") end
         local indent = cur_lines[anchor]:match("^%s*")
         local indented = {}
+        if state.parent.inline then
+            indented[1] = cur_lines[anchor]:gsub("%s*}%s*$", "")
+            indent = indent .. "  "
+        end
         for _, line in ipairs(widget_lines) do indented[#indented + 1] = indent .. line end
-        state.replace = { start = anchor + 1, stop = anchor, lines = indented,
+        if state.parent.inline then table.insert(indented, cur_lines[anchor]:match("^%s*") .. "}") end
+        state.replace = { start = state.parent.inline and anchor or anchor + 1, stop = anchor, lines = indented,
             child_start = anchor + 1, child_end = anchor + #indented }
     end
 
@@ -694,12 +749,16 @@ function confirm_and_apply(ctx, state, back)
         end
         vim.bo[xaml_buf].buflisted = true
         api.nvim_buf_set_lines(xaml_buf, state.replace.start - 1, state.replace.stop, false, state.replace.lines)
-        if state.mode == "cpp" and builtin[state.kind] then
-            local header = "#include <" .. state.kind .. ">"
-            if not snapshot:find(header, 1, true) then
-                api.nvim_buf_set_lines(xaml_buf, 0, 0, false, { header })
-                state.replace.child_start = state.replace.child_start + 1
+        if state.mode == "cpp" then
+            local headers = {}
+            for _, kind in ipairs({ state.kind, state.parent.new_host and state.parent.kind }) do
+                local header = "#include <" .. kind .. ">"
+                if builtin[kind] and not snapshot:find(header, 1, true) and not vim.tbl_contains(headers, header) then
+                    table.insert(headers, header)
+                end
             end
+            api.nvim_buf_set_lines(xaml_buf, 0, 0, false, headers)
+            state.replace.child_start = state.replace.child_start + #headers
         end
         info(("已插入 %s（%d 行），请检查并保存"):format(state.kind, #state.replace.lines))
         if api.nvim_get_current_buf() ~= xaml_buf then
