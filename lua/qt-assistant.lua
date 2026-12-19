@@ -31,6 +31,7 @@ function M.setup(user_config)
 		end,
 	})
 	detect_project_root(vim.api.nvim_get_current_buf())
+	require("qt-assistant.core.auto_include").setup()
 
 	-- Setup keymaps if enabled
 	if M._config.enable_default_keymaps then
