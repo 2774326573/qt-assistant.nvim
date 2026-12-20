@@ -1,8 +1,9 @@
 local M = {}
 local layout = require("qt-assistant.core.widget_layout")
+local properties = require("qt-assistant.core.widget_properties")
 
 local function xml_value(s)
-    return (tostring(s):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
+    return (tostring(s):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub("\n", "&#10;"))
 end
 M.xml_value = xml_value
 local function cpp_value(s)
@@ -85,6 +86,9 @@ function M.xml(kind, props, parent, row, col)
             prop("visible", "bool", "false")
         end
     end
+    for _, line in ipairs(assert(properties.generate(kind, props.properties))) do
+        push(indent .. " " .. line)
+    end
     push(indent .. "</" .. tag .. ">")
     if wrapped then
         push("</item>")
@@ -114,7 +118,7 @@ function M.cpp(kind, props, expr)
             if props.x and props.y and not in_layout then
                 push(("%s->setGeometry(%d, %d, %d, %d);"):format(name, props.x, props.y, props.width, props.height))
             else
-                push(("%s->setFixedSize(%d, %d);"):format(name, props.width, props.height))
+                push(("%s->setMinimumSize(%d, %d);"):format(name, props.width, props.height))
             end
         end
         if props.tooltip and props.tooltip ~= "" then
@@ -127,6 +131,7 @@ function M.cpp(kind, props, expr)
             push(name .. "->setVisible(false);")
         end
     end
+    vim.list_extend(lines, assert(properties.generate(kind, props.properties, name)))
     local what = is_box and "Layout" or "Widget"
     if parent_kind == "QGridLayout" then
         local extra = ""
@@ -150,6 +155,13 @@ end
 function M.plan(ctx, state)
     local parent = state.parent
     local ui = state.mode == "ui"
+    if state.properties then
+        local _, err = properties.generate(state.kind, state.properties, not ui and state.name or nil)
+        if err then return nil, err end
+        if state.properties.minimumSize and not state.x and tonumber(state.width) then
+            return nil, "已设置 minimumSize，请清空快捷宽高或重置该属性"
+        end
+    end
     if parent.kind == "QToolBar" and box(state.kind) then
         return nil, "工具栏只能添加控件"
     end
@@ -195,14 +207,13 @@ function M.plan(ctx, state)
         result[#result + 1] = indent .. s
     end
     local plan = { start = at + 1, stop = at, lines = result, child_start = at + 1, preview = block }
-    if state.kind == "QToolBar" or (state.builtins and state.builtins[state.kind]) then
-        for _, source_line in ipairs(source) do
-            local header = source_line:match('^%s*#%s*include%s*[<"]([^>"]+)')
-            if header and (header == "QtWidgets" or header:match("[^/]+$") == state.kind) then return plan end
-        end
-        plan.include = "#include <" .. state.kind .. ">"
-        plan.preview = vim.list_extend({plan.include, ""}, block)
-        plan.child_start = plan.child_start + 1
+    local builtin = state.kind == "QToolBar" or (state.builtins and state.builtins[state.kind])
+    local headers = properties.includes(ctx.source,state.kind,state.properties,builtin)
+    if #headers>0 then
+        plan.include = table.concat(headers,"\n")
+        plan.child_start = plan.child_start + #headers
+        table.insert(headers,"")
+        plan.preview = vim.list_extend(headers, block)
     end
     return plan
 end

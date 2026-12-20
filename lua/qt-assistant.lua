@@ -882,6 +882,7 @@ function M.show_help()
 		"Widgets and forms:",
 		"  :QtInsertWidget              - Edit properties and preview the layout",
 		"  :QtInsertWidget!             - Full wizard, dynamic widgets and external forms",
+		"  :QtWidgetProperties         - Edit widget and layout properties in .ui or C++",
 		"  :QtWidgets                   - Manage widgets (g for runtime changes)",
 		"  :QtDocs [symbol]             - Read offline Qt documentation",
 		"  :QtConnect [widget]         - Bind signal to slot",

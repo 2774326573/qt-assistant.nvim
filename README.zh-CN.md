@@ -18,7 +18,7 @@
 
 ![左侧编辑控件属性，右侧预览新增的保存按钮](docs/screenshots/widgets.png)
 
-在窗体或 C++ 文件中运行 `:QtInsertWidget`。右侧橙色标记显示新按钮的插入位置。[查看全部 52 张界面截图](#界面截图)。
+在窗体或 C++ 文件中运行 `:QtInsertWidget`。右侧橙色标记显示新按钮的插入位置。[查看全部 58 张界面截图](#界面截图)。
 
 ## ✨ 特性速览
 
@@ -45,7 +45,7 @@
 ```lua
 {
     "2774326573/qt-assistant.nvim",
-    cmd = { "QtAssistant", "QtInsertWidget", "QtWidgets", "QtDocs", "QtConnect",
+    cmd = { "QtAssistant", "QtInsertWidget", "QtWidgets", "QtWidgetProperties", "QtDocs", "QtConnect",
         "QtNewProject", "QtDesigner", "QtBuild", "QtRun" }, -- 按需加载
     config = function()
         require('qt-assistant').setup({
@@ -108,6 +108,31 @@ use { '2774326573/qt-assistant.nvim', config = function() require('qt-assistant'
 预览格用图标表示控件类型，优先显示控件文字，缺少文字时显示名称。结构树保留对象名，选中后可在左侧查看类名、源码位置和属性。如果终端没有 Nerd Font，设置 `vim.g.qt_assistant_icons = false` 可改用单字标识。
 
 选择主窗口或中心控件时，会优先使用已有的中心布局。空白 `.ui` 主窗口首次添加普通控件时会创建中心控件和布局。工具栏接受普通控件，布局请选择中心区域或子布局。要新建工具栏，按 `b` 选择 `QToolBar`，它会挂在主窗口下。
+
+### 控件与布局属性
+
+在 `.ui` 元素、C++ 构造或属性设置语句上执行 `:QtWidgetProperties`。左侧编辑属性，右侧显示布局和控件树。使用 `:QtInsertWidget` 时，在新增草稿或已有控件上按 `e` 都会在左侧打开完整属性。控件管理器 `:QtWidgets` 也支持 `e`。
+
+按 `Tab` 聚焦右侧布局。编辑已有控件时，按 `j/k` 选择其他控件，回车返回左侧编辑。切换控件前请先应用或撤回当前改动。窗口不足 68 列时，按 `Tab` 交替显示两栏。
+
+点击属性值旁的 `▾` 或按回车，选项会在值列下方原位展开，右侧布局保持可见。用鼠标或 `↑/↓` 选中单项，按回车确认。多选时点击选项或按空格勾选，最后点击「确定」或按回车。`Esc` 放弃本次选择，`PageUp/PageDown` 可翻页。
+
+![左侧编辑占位文字，右侧实时预览新输入框](docs/screenshots/properties-live.png)
+
+| 按键 | 操作 |
+| --- | --- |
+| `/`、Esc | 按属性名、类名或类型搜索，清除搜索 |
+| 空格、回车 | 展开类或复合属性，编辑子项、切换布尔值或选择枚举 |
+| ← / → | 微调数值或展开复合属性 |
+| `m`、`c` | 修改前切换目标文件，或把另一侧的值复制到当前草稿 |
+| `r`、`u` | 移除显式设置，或撤回选中属性的本次修改 |
+| `v`、`s`、`q` | 预览差异、应用到目标缓冲区、取消 |
+
+例如，选中 QLineEdit 后搜索 `placeholderText`。如果右侧显示了 C++ 设置的占位文字，选择 .ui 目标，依次按 `c`、`v`、`s` 即可复制、预览和应用。记得保存目标缓冲区。运行时 `setupUi` 后的 C++ 赋值仍会覆盖窗体值，若要让窗体值生效，可单独重置对应的 C++ 设置。
+
+列表和表头每行一项，多行编辑按 Ctrl-s 确定。双栏面板中受布局管理的控件，快捷宽高在两种格式下都表示最小尺寸。在新控件的属性编辑器中按 `s` 只更新草稿，返回面板后再按 `s` 才插入。
+
+内置属性目录取自 Qt 6.10.1，旧版 Qt 可能缺少部分属性或枚举。仅维护者运行 `python scripts/qt_properties.py` 刷新目录时需要 PySide6。编辑器支持显式 XML 属性，以及可识别指针上独立成行的常量设置语句。计算表达式、重复赋值和带图标的复杂列表项可能只读。QTimeZone 仅支持 C++。调色板按角色为各状态设置同一 RGB 纯色，替换复杂字体、调色板或图标资源前请检查差异。
 
 ### 离线文档 :QtDocs（开箱即用）
 
@@ -313,15 +338,35 @@ require('qt-assistant').setup({
 </details>
 
 <details>
-<summary><strong>控件管理与动态生成</strong> (8)</summary>
+<summary><strong>控件管理与动态生成</strong> (13)</summary>
 
 **用 `:QtWidgets` 查看控件层级**
 
 ![用 :QtWidgets 查看控件层级](docs/screenshots/manager.png)
 
-**按 `e` 编辑标签属性**
+**查看窗体属性与 C++ 覆盖值**
 
-![按 e 编辑标签属性](docs/screenshots/properties.png)
+![查看窗体属性与 C++ 覆盖值](docs/screenshots/properties.png)
+
+**按 `m` 切换到 C++**
+
+![按 m 切换到 C++](docs/screenshots/properties-cpp.png)
+
+**选择输入框回显模式**
+
+![选择输入框回显模式](docs/screenshots/properties-choices.png)
+
+**按空格展开字体设置**
+
+![按空格展开字体设置](docs/screenshots/properties-font.png)
+
+**按 `v` 检查窗体修改**
+
+![按 v 检查窗体修改](docs/screenshots/properties-diff.png)
+
+**预览新增的只读输入框**
+
+![预览新增的只读输入框](docs/screenshots/properties-new.png)
 
 **用 `:QtInsertWidget!` 选择生成方式**
 

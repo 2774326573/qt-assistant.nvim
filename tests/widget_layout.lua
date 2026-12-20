@@ -158,11 +158,89 @@ local ok, err = pcall(function()
     assert(contents():find('name="pushButton"', 1, true))
     assert(table.concat(vim.fn.readfile(file), "\n") == xml)
     local target = L.ui(contents())[3]
+    local function property_layout()
+        local left = api.nvim_get_current_win()
+        assert(vim.bo.filetype == "qt_property_editor")
+        local a = api.nvim_win_get_position(left)
+        for _, win in ipairs(api.nvim_list_wins()) do
+            local b = api.nvim_win_get_buf(win)
+            if vim.bo[b].filetype == "qt_widget_panel" then
+                local pos = api.nvim_win_get_position(win)
+                assert(a[1] == pos[1] and a[2] + api.nvim_win_get_width(left) + 2 <= pos[2])
+                return table.concat(api.nvim_buf_get_lines(b, 0, -1, false), "\n")
+            end
+        end
+        error("property editor is missing its right-hand preview")
+    end
+    -- Enum menus occupy rows in the value column. They must work even
+    -- when the host has replaced vim.ui.select with a floating picker.
+    widgets.properties(file, L.ui(contents())[4])
+    local editor = api.nvim_get_current_buf()
+    local wins = #api.nvim_list_wins()
+    local function property_row(name)
+        for i,line in ipairs(api.nvim_buf_get_lines(editor,0,-1,false)) do
+            if line:find(name,1,true) then
+                api.nvim_win_set_cursor(0,{i,0})
+                return i
+            end
+        end
+        error("missing property row "..name)
+    end
+    local function row_text(i)
+        return api.nvim_buf_get_lines(editor,i-1,i,false)[1]
+    end
+    local original_layout = property_layout()
+    local row = property_row("echoMode")
+    key("<CR>")
+    assert(selects==0 and #api.nvim_list_wins()==wins and api.nvim_get_current_buf()==editor)
+    assert(row_text(row+1):find("Normal") and row_text(row+3):find("Password"))
+    assert(property_layout()==original_layout)
+    key("<Down><Down><CR>")
+    assert(row_text(row):find("QLineEdit::Password",1,true) and not row_text(row+1):find("Normal"))
+    key("<CR>k<Esc>")
+    assert(row_text(row):find("QLineEdit::Password",1,true))
+    row=property_row("alignment")
+    key("<CR><Space><Down><Down><Space><Esc>")
+    assert(not row_text(row):find("AlignLeft"))
+    key("<CR><Space>jjjjjjjj<Space><CR>")
+    assert(row_text(row):find("Qt::AlignLeft|Qt::AlignTop",1,true))
+    row=property_row("sizePolicy")
+    key("<Space>j<CR><Home><CR>")
+    assert(row_text(row):find("Fixed",1,true))
+    assert(selects==0 and property_layout()==original_layout)
+    key("q")
     widgets.properties(file, target)
+    assert(property_layout():find("姓名"))
+    key("<Tab>j<CR>")
+    assert(api.nvim_buf_get_lines(0,0,1,false)[1]:find("edit"))
+    key("<Tab>k<Tab>")
+    assert(api.nvim_buf_get_lines(0,0,1,false)[1]:find("label"))
+    for i,line in ipairs(api.nvim_buf_get_lines(0,0,-1,false)) do
+        if line:match(" text +│") then api.nvim_win_set_cursor(0,{i,0}); break end
+    end
+    key("<CR>")
+    assert(property_layout():find("A & B",1,true) and contents():find("姓名"))
+    key("<Tab>j")
+    assert(property_layout():find("A & B",1,true) and warning:find("撤回"))
+    key("q")
+    assert(api.nvim_get_current_buf() == buf and contents():find("姓名"))
+    local function change_text()
+        assert(vim.bo.filetype == "qt_property_editor")
+        for row,line in ipairs(api.nvim_buf_get_lines(0,0,-1,false)) do
+            if line:match(" text +│") then
+                api.nvim_win_set_cursor(0,{row,0})
+                return key("<CR>s")
+            end
+        end
+        error("missing text property")
+    end
+    widgets.properties(file, target)
+    change_text()
     assert(contents():find("<string>A &amp; B</string>", 1, true))
     assert(not contents():find("姓名"))
     assert(L.ui(contents())[3].props.minimumSize == "80x24")
     widgets.properties(file, L.ui(contents())[4])
+    change_text()
     assert(L.ui(contents())[4].props.text == "A & B")
     local previous = selects
     widgets.insert(file)
@@ -183,6 +261,21 @@ local ok, err = pcall(function()
     assert(screen():find("label3") and vim.bo.filetype == "qt_widget_panel")
     key("s")
     assert(contents():find('name="label3"', 1, true) and selects == previous)
+    -- An editor opened over the insertion panel must restore the panel's
+    -- focus. The first s stages the property, only the second inserts.
+    widgets.insert(file)
+    key("3e")
+    assert(vim.bo.filetype=="qt_property_editor")
+    vim.ui.input=function(_,cb) cb("readOnly") end
+    key("/<CR>")
+    assert(property_layout():find("只读"))
+    key("s")
+    assert(vim.bo.filetype=="qt_widget_panel" and not contents():find("readOnly"))
+    key("vs")
+    assert(contents():find('<property name="readOnly"><bool>true</bool>',1,true))
+    widgets.properties(file,L.ui(contents())[4])
+    key("/<CR>q")
+    assert(api.nvim_get_current_buf()==buf and not L.ui(contents())[4].props.readOnly)
     local before = contents()
     widgets.insert(file)
     api.nvim_buf_set_lines(buf, 0, 0, false, { "<!-- external edit -->" })

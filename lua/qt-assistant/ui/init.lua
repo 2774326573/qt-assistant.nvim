@@ -75,7 +75,7 @@ function M.show_main_interface()
         {
             { "i", "添加控件", qt.insert_widget },
             { "I", "管理控件", qt.show_widgets },
-            { "v", "编辑 .ui 属性", qt.widget_properties },
+            { "v", "控件与布局属性", qt.widget_properties },
             { "d", "打开 Designer", function() qt.open_designer(file:match("%.ui$") and file or nil) end },
             { "u", "新建 .ui", qt.create_new_ui_interactive },
             { "c", "新建 Qt 类", qt.create_class_interactive },

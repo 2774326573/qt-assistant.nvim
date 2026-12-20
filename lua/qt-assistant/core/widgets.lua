@@ -3,7 +3,7 @@
 --   1. 双栏面板（:QtInsertWidget）和五步向导（:QtInsertWidget!）：类型 → 属性 → 父容器/布局 → 信号槽 → 预览确认；
 --      生成方式二选一：改 .ui 文件，或直接生成 C++ 控件代码（new + addWidget）。
 --   2. 控件管理器：层级树、定位、属性、重命名（同步 ui-> 引用）、移动、复制、删除、检查（:QtWidgets / <leader>QI）。
---   3. 属性编辑：:QtWidgetProperties / <leader>Qv（.ui 文件）。
+--   3. 属性编辑：:QtWidgetProperties / <leader>Qv（.ui 或 C++ 文件）。
 -- 所有编辑仅作用于缓冲区（可撤销，不强行写盘）。
 
 local M = {}
@@ -701,7 +701,7 @@ local function apply(ctx, state, action)
     if plan.include then
         api.nvim_buf_call(target, function()
             vim.cmd("undojoin")
-            api.nvim_buf_set_lines(target, 0, 0, false, {plan.include})
+            api.nvim_buf_set_lines(target, 0, 0, false, vim.split(plan.include,"\n",{plain=true}))
         end)
     end
     if api.nvim_get_current_buf() ~= target then vim.cmd("sbuffer " .. target) end
@@ -721,7 +721,7 @@ local function apply(ctx, state, action)
     end
 end
 
-function M.insert(file, preferred, kind)
+function M.insert(file, preferred, kind, draft)
     file = vim.fs.normalize(file or api.nvim_buf_get_name(0))
     local ctx = require("qt-assistant.core.connections").session(file,true)
     if not ctx then return end
@@ -742,6 +742,11 @@ function M.insert(file, preferred, kind)
         kind = kind.kind, has_text = kind.text, text = "", width = "", height = "", tooltip = "",
         preferred = preferred, builtins = builtin,
     }
+    if draft then
+        for _,key in ipairs({"name","text","width","height","tooltip","visible","enabled","properties"}) do
+            state[key] = draft[key]
+        end
+    end
     require("qt-assistant.core.widget_panel").open(ctx, state, tree, panel_kinds(ctx), function(action)
         apply(ctx, state, action)
     end)
@@ -977,7 +982,7 @@ function M.show(file)
         local entry = entry_at_cursor(bufnr)
         if entry then
             vim.cmd("close")
-            M.properties(ctx.ui, entry)
+            M.properties(ctx.ui or ctx.cpp, entry)
         end
     end, { buffer = bufnr, desc = "编辑控件属性" })
     vim.keymap.set("n", "r", function()
@@ -1104,116 +1109,36 @@ end
 
 -- ==================== 属性编辑 ====================
 
-local apply_property
-
---- 编辑 .ui 控件属性：:QtWidgetProperties / <leader>Qv（.ui 文件内光标定位）
---- @param ui_path? string
---- @param item? table 管理器传入
-function M.properties(ui_path, item)
-    local current = vim.fs.normalize(ui_path or api.nvim_buf_get_name(0))
-    if not current:match("%.ui$") then
-        return warn("请在 .ui 文件中使用（控件管理器里按 e 也可以）")
-    end
-    local buf = editable(current)
-    if not buf then return end
-    local lines = api.nvim_buf_get_lines(buf, 0, -1, false)
-    local row = api.nvim_win_get_cursor(0)[1]
-    local tree = M.collect_tree(table.concat(lines, "\n"))
-    local target = item
-    if not target then
-        for _, cand in ipairs(tree) do
-            if row >= cand.start_line and row <= (cand.end_line or cand.start_line) and cand.name then
-                target = cand
-                -- Keep the innermost widget enclosing the cursor.
+function M.properties(path,item)
+    path=vim.fs.normalize(path or api.nvim_buf_get_name(0))
+    local ctx=require("qt-assistant.core.connections").session(path,true)
+    if not ctx then return end
+    local mode=path==ctx.ui and "ui" or "cpp"
+    local tree=layout.scan(ctx)
+    local row=api.nvim_win_get_cursor(0)[1]
+    local choices,target={}
+    for _,node in ipairs(tree) do
+        if node.name and not node.spacer and node.element~="action" and
+            ((mode=="ui" and node.element~="cpp") or (mode=="cpp" and node.cpp_expr)) then
+            table.insert(choices,node)
+            if item then
+                if item.name==node.name and item.kind==node.kind and item.start_line==node.start_line then target=node end
+            elseif mode=="ui" then
+                if row>=node.start_line and row<=node.end_line and (not target or node.depth>=target.depth) then target=node end
+            elseif (node.element=="cpp" and node.start_line==row) or vim.tbl_contains(node.prop_lines or {},row) then
+                target=node
             end
         end
     end
-    if not target or not target.name then
-        return warn("光标处没有具名控件")
+    local function open(n)
+        if n then require("qt-assistant.core.widget_panel").inspect(ctx,tree,n,mode) end
     end
-    if target.element ~= "widget" or target.spacer then return warn("请选择 .ui 控件") end
-    local props, order = target.props, property_order(target)
-
-    local COMMON = { "toolTip", "minimumSize", "enabled", "visible" }
-    if text_setters[target.kind] then table.insert(COMMON,1,target.kind=="QGroupBox" and "title" or "text") end
-    local options = {}
-    for _, name in ipairs(order) do
-        options[#options + 1] = { name = name, label = name .. " = " .. (props[name] or "") .. "（修改）" }
-    end
-    for _, name in ipairs(COMMON) do
-        if not props[name] then
-            options[#options + 1] = { name = name, label = name .. "（添加）" }
-        end
-    end
-    vim.ui.select(options, {
-        prompt = "编辑属性 · " .. target.name,
-        format_item = function(o) return o.label end,
-    }, function(sel)
-        if not sel then return end
-        local function request_value(default, cb)
-            vim.ui.input({ prompt = sel.name .. " 的值：", default = default or "" }, function(value)
-                if value ~= nil then cb(value) end
-            end)
-        end
-        request_value(props[sel.name], function(value)
-            if not api.nvim_buf_is_valid(buf) or not vim.deep_equal(api.nvim_buf_get_lines(buf,0,-1,false),lines) then
-                return warn("源文件已改动，请重新打开属性编辑器")
-            end
-            apply_property(buf, lines, target, sel.name, value)
-        end)
-    end)
-end
-
--- Work in byte offsets from the same XML snapshot, including inline tags.
-function apply_property(buf, lines, target, prop, value)
-    local xml=table.concat(lines,"\n")
-    local range=target.prop_ranges[prop]
-    local original=range and xml:sub(range.first,range.last)
-    local tag=original and original:match(">%s*<([%w_]+)")
-    if not tag then
-        tag=prop=="minimumSize" and "size" or (prop=="visible" or prop=="enabled") and "bool" or "string"
-    end
-    local inner
-    if tag=="size" then
-        local w,h=value:gsub("×","x"):match("^(%d+)%s*[xX]%s*(%d+)$")
-        if not w then return warn("请输入宽度和高度，例如 100x32") end
-        inner=("<width>%s</width><height>%s</height>"):format(w,h)
-    elseif tag=="bool" then
-        if value~="true" and value~="false" then return warn("请输入 true 或 false") end
-        inner=value
-    elseif tag=="number" or tag=="double" then
-        if not tonumber(value) then return warn("请输入数字") end
-        inner=value
-    elseif tag=="string" or tag=="cstring" or tag=="enum" or tag=="set" then
-        inner=generate.xml_value(value)
-    else
-        return warn("请在 .ui 中编辑复合属性 "..prop)
-    end
-    local first,last,replacement
-    if range then
-        local _,start=original:find("<"..tag.."[^>]*>")
-        local stop=original:find("</"..tag..">",start+1,true)
-        if not stop then return warn("无法安全定位属性值") end
-        first,last,replacement=range.first+start-1,range.first+stop-2,inner
-    else
-        local indent=lines[target.start_line]:match("^%s*")
-        first,last=target.open_end,target.open_end
-        replacement=('\n%s <property name="%s"><%s>%s</%s></property>'):format(indent,prop,tag,inner,tag)
-        if target.self_closing then
-            first=xml:sub(1,last):find("/%s*>$")-1
-            replacement=">"..replacement.."\n"..indent.."</"..target.element..">"
-        end
-    end
-    local function point(offset)
-        for i,line in ipairs(lines) do
-            if offset<=#line then return i-1,offset end
-            offset=offset-#line-1
-        end
-    end
-    local row,col=point(first)
-    local endrow,endcol=point(last)
-    api.nvim_buf_set_text(buf,row,col,endrow,endcol,vim.split(replacement,"\n",{plain=true}))
-    info(('%s.%s = "%s" 已写入（请检查并保存）'):format(target.name, prop, value))
+    if target then return open(target) end
+    if item then return warn("控件已变动，请重新打开管理器") end
+    if #choices==0 then return warn("未找到可编辑的控件或布局") end
+    vim.ui.select(choices,{prompt="选择控件或布局",format_item=function(n)
+        return n.kind.."  "..(n.cpp_expr or n.name).."  ·  "..(n.setup_line or n.start_line)
+    end},open)
 end
 
 -- 供测试使用

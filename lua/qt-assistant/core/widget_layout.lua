@@ -92,6 +92,20 @@ function M.ui(xml, include_actions)
                 }
             )
             action.path, action.depth = M.path(action)
+        elseif (tag == "item" or tag == "column" or tag == "row") and current
+            and (current.kind == "QComboBox" or current.kind == "QListWidget" or current.kind == "QTableWidget"
+                or current.kind == "QTreeWidget") and slash == "" then
+            local key = tag == "column" and (current.kind == "QTreeWidget" and "headerLabels" or "horizontalHeaderLabels")
+                or tag == "row" and "verticalHeaderLabels" or "items"
+            local a,b = pos,stop
+            if not closed then a,b = text:find("</"..tag..">", pos, true) end
+            if b then
+                current.lists = current.lists or {}
+                local list = current.lists[key] or {}
+                list[#list+1] = {first=at,last=b}
+                current.lists[key] = list
+                pos = b+1
+            end
         elseif tag == "item" then
             if slash == "" and not closed then
                 item = {
@@ -241,11 +255,11 @@ local function parse_cpp(tree, source)
         if ui then
             prefix, setup = ui:gsub("%s+", ""), ln
             for _, n in ipairs(tree) do
-                if n.kind == "QMainWindow" and not n.parent and n.element == "widget" then
-                    n.cpp_expr, n.insert_line = "this", setup
+                if not n.parent and n.element == "widget" then
+                    n.cpp_expr, n.insert_line, n.setup_line = "this", setup, setup
                     names.this = n
                 elseif n.element ~= "cpp" and n.name and n.parent and not n.spacer then
-                    n.cpp_expr, n.insert_line = prefix .. n.name, setup
+                    n.cpp_expr, n.insert_line, n.setup_line = prefix .. n.name, setup, setup
                     names[n.cpp_expr] = n
                 end
             end
@@ -350,8 +364,11 @@ local function parse_cpp(tree, source)
         elseif method == "setLayout" or method == "setWidget" then
             place(parent, find(a))
             parent.insert_line = ln
-        elseif method:match("^set%u") then
+        elseif method:match("^set%u") or method == "addItems" then
             local key = method:sub(4, 4):lower() .. method:sub(5)
+            if method == "setWrapping" and (parent.kind == "QListWidget" or parent.kind == "QListView") then key = "isWrapping" end
+            if method == "setDropIndicatorShown" then key = "showDropIndicator" end
+            if method == "setGroupSeparatorShown" then key = "showGroupSeparator" end
             local v = literal(params)
             if b and (key == "fixedSize" or key == "minimumSize" or key == "maximumSize") then
                 v = a .. "x" .. b
@@ -360,6 +377,10 @@ local function parse_cpp(tree, source)
             end
             parent.props[key] = v
             parent.prop_lines = parent.prop_lines or {}
+            if parent.prop_lines[key] then
+                parent.repeated = parent.repeated or {}
+                parent.repeated[key] = true
+            end
             parent.prop_lines[key] = ln
         end
     end)

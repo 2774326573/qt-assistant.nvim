@@ -1975,6 +1975,10 @@ check('QtWidgets reads layout positions and plans insertions', function()
     dofile(root .. '/tests/widget_layout.lua')
 end)
 
+check('QtWidgetProperties reads and writes typed form and C++ properties', function()
+    dofile(root .. '/tests/widget_properties.lua')
+end)
+
 check('QtWidgets compact overview and main window insertion targets', function()
     dofile(root .. '/tests/widget_overview.lua')
 end)

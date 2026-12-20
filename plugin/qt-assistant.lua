@@ -141,7 +141,7 @@ end, { desc = '控件管理器（层级树 / 重命名 / 移动 / 复制 / 删�
 vim.api.nvim_create_user_command('QtWidgetProperties', function()
     if not ensure_loaded() then return end
     require('qt-assistant').widget_properties()
-end, { desc = '编辑 .ui 控件属性' })
+end, { desc = '编辑 .ui 或 C++ 控件与布局属性' })
 
 vim.api.nvim_create_user_command('QtNewWidget', function(opts)
     if not ensure_loaded() then return end

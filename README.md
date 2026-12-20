@@ -18,7 +18,7 @@
 
 ![Edit properties on the left and see where the new Save button fits on the right](docs/screenshots/widgets.png)
 
-Open `:QtInsertWidget` in a form or C++ file. The orange cell marks the new button. [Browse all 52 screenshots](#screenshots).
+Open `:QtInsertWidget` in a form or C++ file. The orange cell marks the new button. [Browse all 58 screenshots](#screenshots).
 
 ## ✨ Features
 
@@ -45,7 +45,7 @@ Open `:QtInsertWidget` in a form or C++ file. The orange cell marks the new butt
 ```lua
 {
     "2774326573/qt-assistant.nvim",
-    cmd = { "QtAssistant", "QtInsertWidget", "QtWidgets", "QtDocs", "QtConnect",
+    cmd = { "QtAssistant", "QtInsertWidget", "QtWidgets", "QtWidgetProperties", "QtDocs", "QtConnect",
         "QtNewProject", "QtDesigner", "QtBuild", "QtRun" }, -- lazy-load
     config = function()
         require('qt-assistant').setup({
@@ -109,6 +109,31 @@ Large forms open with a compact parent tree beneath a local diagram. Press `o` t
 The diagram shows each control's icon and caption, falling back to its name. Select a tree entry to inspect its class, source location and properties on the left. Set `vim.g.qt_assistant_icons = false` to use short text labels without a Nerd Font.
 
 Choosing the main window or its central widget targets the existing central layout when available. An empty main window in a form gets a central widget and layout on first insertion. Toolbars accept widgets. To add a toolbar to the main window, press `b` and choose `QToolBar`.
+
+### Widget and layout properties
+
+Run `:QtWidgetProperties` on a form element, C++ construction line or setter. The property editor stays on the left, with the layout and object tree on the right. In `:QtInsertWidget`, press `e` on the draft or on a selected object in the tree. The same shortcut opens properties in `:QtWidgets`.
+
+Press `Tab` to focus the layout. When editing existing objects, use `j/k` to select another object and Enter to return to its properties. Apply or undo pending edits before changing objects. Below 68 columns, Tab alternates between full-width panes.
+
+Click `▾` or press Enter to expand the choices under the property value. The layout remains visible on the right. Click an option or use the arrow keys and Enter. For flags, click or press Space to toggle each option, then press Enter or click 确定. Esc cancels the selection. Page Up and Page Down scroll long lists.
+
+![Edit the placeholder on the left and preview the new input on the right](docs/screenshots/properties-live.png)
+
+| Key | Action |
+| --- | --- |
+| `/` · Esc | Filter by property, class or type and clear the filter |
+| Space · Enter | Expand a class or compound value, then edit a field, toggle a boolean or select an enum |
+| ← / → | Adjust numbers or expand a compound value |
+| `m` · `c` | Switch the target file before editing, or copy the other file's value into the active draft |
+| `r` · `u` | Remove an explicit setting or undo a staged change |
+| `v` · `s` · `q` | Preview the diff, apply to the target buffer or discard changes |
+
+For example, search for `placeholderText` on a QLineEdit. If the C++ column shows the value you want in the form, select the .ui target and press `c`, `v`, then `s`. Save that buffer separately. A C++ setter after `setupUi` still takes precedence at runtime. Reset that setter separately if needed.
+
+Lists and headers take one entry per line. Press Ctrl-s to accept multiline edits. Layout-managed width and height in the two-pane insertion panel set the minimum size in both formats. The first `s` in the property editor updates a new widget draft. Press `s` again in the panel to insert it.
+
+The bundled catalog uses Qt 6.10.1 metadata. Older Qt releases may lack properties or enum values. Only maintainers refreshing the catalog with `python scripts/qt_properties.py` need PySide6. Editing targets explicit XML and standalone literal setters on recognized pointers. Computed expressions, repeated assignments and rich list entries may be read-only. QTimeZone is C++ only. The palette editor sets solid RGB colors by role across all groups. Review the diff before replacing complex fonts, palettes or icon resources.
 
 ### Offline docs `:QtDocs` (zero-config)
 
@@ -283,15 +308,35 @@ Expand a group to follow a workflow. These captures use Neovim’s UI grid with 
 </details>
 
 <details>
-<summary><strong>Widget management and runtime changes</strong> (8)</summary>
+<summary><strong>Widget management and runtime changes</strong> (13)</summary>
 
 **Browse the form hierarchy with `:QtWidgets`**
 
 ![Browse the form hierarchy with :QtWidgets](docs/screenshots/manager.png)
 
-**Edit a label with `e`**
+**Inspect the form and C++ values side by side**
 
-![Edit a label with e](docs/screenshots/properties.png)
+![Inspect the form and C++ values side by side](docs/screenshots/properties.png)
+
+**Switch to C++ with `m`**
+
+![Switch to C++ with m](docs/screenshots/properties-cpp.png)
+
+**Choose a QLineEdit echo mode**
+
+![Choose a QLineEdit echo mode](docs/screenshots/properties-choices.png)
+
+**Expand the font settings with Space**
+
+![Expand the font settings with Space](docs/screenshots/properties-font.png)
+
+**Review the form changes with `v`**
+
+![Review the form changes with v](docs/screenshots/properties-diff.png)
+
+**Preview a new read-only input field**
+
+![Preview a new read-only input field](docs/screenshots/properties-new.png)
 
 **Choose a generation mode with `:QtInsertWidget!`**
 

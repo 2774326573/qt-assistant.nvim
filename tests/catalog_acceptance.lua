@@ -161,6 +161,14 @@ vim.ui.select=function(items,_,cb)
 end
 vim.ui.input=function(_,cb) cb('42 & <ready>') end
 action('e','renamedButton_copy')
+assert(vim.bo.filetype=='qt_property_editor')
+for i,line in ipairs(api.nvim_buf_get_lines(0,0,-1,false)) do
+    if line:match(" text +│") then
+        api.nvim_win_set_cursor(0,{i,0})
+        api.nvim_feedkeys(api.nvim_replace_termcodes('<CR>s',true,false,true),'mx',false)
+        break
+    end
+end
 assert(xml():find('<string>42 &amp; &lt;ready&gt;</string>',1,true))
 api.nvim_buf_call(form_buf,function() vim.cmd.write() end)
 print('Widget manager: rename/references, repeat copy, move, delete, property editing passed')

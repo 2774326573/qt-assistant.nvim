@@ -110,6 +110,7 @@ local function fields(state)
         field("x", "横坐标 x", "int")
         field("y", "纵坐标 y", "int")
     end
+    field("properties", "全部属性", "properties")
     field("next", "确认插入", "next")
     return result
 end
@@ -118,7 +119,7 @@ end
 -- zero-based coordinates even for sparse grids with very large indices.
 local cell_height = 3
 local header_height = 2
-local function diagram(tree, parent, state, focus, width, maxrows, icon)
+local function diagram(tree, parent, state, focus, width, maxrows, icon, live)
     local grid = L.grid(parent)
     local horizontal = parent.kind == "QHBoxLayout" or parent.kind == "QSplitter" or parent.kind == "QToolBar"
     local cells, count, cols, rows, fr, fc = {}, 0, 1, 1, 0, 0
@@ -188,13 +189,30 @@ local function diagram(tree, parent, state, focus, width, maxrows, icon)
             local n = occupant and occupant.node
             local label = "·"
             if n then
-                local props = n.props or n
-                local text = props.text or props.title or props.placeholderText
+                local props = occupant.selected and live or n.props or n
+                local text = props.text or props.title or props.windowTitle or props.plainText
+                if not text or text == "" then
+                    text = props.placeholderText
+                end
+                if not text and n == state and not live and state.properties then
+                    text = state.properties.placeholderText or state.properties.plainText
+                end
+                if text then
+                    text = text:gsub("[\r\n\t]", " ")
+                end
                 local prefix = occupant.selected and (n == state and "+ " or "› ") or ""
                 if r ~= occupant.r or col ~= occupant.c then
                     prefix = prefix .. "↳ "
                 end
                 local glyph = icon(n, header_height + #result + 2, #b + #"│" + #prefix, occupant.selected)
+                if occupant.selected and live then
+                    if props.checked then
+                        glyph = props.checked == "true" and "☑" or "☐"
+                    end
+                    if props.visible == "false" then
+                        glyph = "◌"
+                    end
+                end
                 label = prefix .. glyph .. " " .. ((text and text:find("%S")) and text or n.name or n.kind)
             end
             local cap = grid and (" " .. col .. (last > col and "-" .. last or "") .. " ") or ""
@@ -256,12 +274,18 @@ local function default_name(tree, kind)
     return name
 end
 
+-- Standalone property editing uses the same layout, tree and selection
+-- as insertion, but never needs a valid insertion target or a fake draft.
+function M.inspect(ctx, tree, node, mode)
+    M.open(ctx, { inspect = node, kind = node.kind, mode = mode, parent = node.parent or node }, tree)
+end
+
 function M.open(ctx, state, tree, kinds, continue)
     local function warn(text)
         vim.notify("QtWidgets: " .. text, vim.log.levels.WARN)
     end
     local outline = Structure.new(tree)
-    local choices, targets, other
+    local choices, targets, other = {}, {}
     local function configure(mode, entry, fallback)
         local options, dest = outline:targets(mode, entry.kind)
         local alternate = mode == "cpp" and "ui" or "cpp"
@@ -292,6 +316,9 @@ function M.open(ctx, state, tree, kinds, continue)
             state.name = default_name(tree, entry.kind)
         end
         local reset = initial ~= state.parent or gen.box(state.kind) ~= gen.box(entry.kind)
+        if state.kind ~= entry.kind then
+            state.properties = nil
+        end
         state.mode, state.kind, state.has_text = mode, entry.kind, entry.text
         if not entry.text then
             state.text = ""
@@ -301,11 +328,15 @@ function M.open(ctx, state, tree, kinds, continue)
         end
         return true
     end
-    if not configure(state.mode, { kind = state.kind, text = state.has_text }, true) then
+    if not state.inspect and not configure(state.mode, { kind = state.kind, text = state.has_text }, true) then
         return
     end
     local preview = false
     local side, cursor, selected = 1, 1, 1
+    if state.inspect then
+        side, selected = 2, outline.index[state.inspect]
+    end
+    local editor
     local bufs, wins = {}, {}
     local resize, closed
     local function close()
@@ -321,15 +352,22 @@ function M.open(ctx, state, tree, kinds, continue)
                 api.nvim_win_close(win, true)
             end
         end
+        if editor and api.nvim_buf_is_valid(bufs[1]) then
+            api.nvim_buf_delete(bufs[1], { force = true })
+        end
     end
     local function geometry()
         local w, h = vim.o.columns, vim.o.lines
-        local left = math.min(42, math.floor(w * 0.36))
+        local left = editor and math.min(65, math.floor(w * 0.45)) or math.min(42, math.floor(w * 0.36))
         local height = math.max(5, math.min(36, h - 6))
-        local narrow = w < 74
+        local narrow = w < (editor and 68 or 74)
         for i = 1, 2 do
             local width = narrow and math.max(12, w - 4) or (i == 1 and left or w - left - 6)
             local title = i == 1 and " 控件属性 " or (preview and " 代码预览 · v 返回 " or " 布局预览 ")
+            local active = editor and (editor.browsing and 2 or 1) or (preview and 2 or side)
+            if editor and i == 1 then
+                title = " 属性 · " .. editor.kind .. " "
+            end
             local opts = {
                 relative = "editor",
                 row = math.max(0, math.floor((h - height - 3) / 2)),
@@ -340,12 +378,16 @@ function M.open(ctx, state, tree, kinds, continue)
                 border = "rounded",
                 title = title,
                 title_pos = "center",
-                zindex = (preview and 2 or side) == i and 61 or 60,
-                footer = i == 1 and " s 插入  a 连加  v 预览 "
+                zindex = active == i and 61 or 60,
+                footer = i == 1 and " e 属性  s 插入  a 连加  v 预览 "
                     or (
                         preview and " Ctrl-d/u 翻页  v 返回 " or " Tab 切换  o 总览/全部  p 父级  q 取消 "
                     ),
             }
+            if editor then
+                opts.footer = i == 1 and " s 应用  v 差异  r 重置  q 取消 "
+                    or (side == 1 and " Tab 切换属性和布局 " or " Tab 切换  j/k 选控件  ↵ 编辑 ")
+            end
             if not wins[i] then
                 local buf = api.nvim_create_buf(false, true)
                 bufs[i] = buf
@@ -450,10 +492,8 @@ function M.open(ctx, state, tree, kinds, continue)
         if compact then
             maxrows = math.max(1, math.min(maxrows, math.floor((height - header_height - 1 - #visible) / cell_height)))
         end
-        local left = {}
-        active = fields(state)
-        cursor = math.max(1, math.min(cursor, #active))
-        if focus then
+        local left
+        if not editor and focus then
             left = {
                 " ● " .. focus.kind .. (outline.roles[focus] and " · " .. outline.roles[focus] or ""),
                 "   " .. (focus.name or "—"),
@@ -485,8 +525,10 @@ function M.open(ctx, state, tree, kinds, continue)
             if outline.leaf[focus] then
                 left[#left + 1] = " 空格 展开/收起直属控件"
             end
-            left[#left + 1] = " Tab 返回草稿 · Ctrl-d/u 翻页"
-        else
+            left[#left + 1] = " e 编辑属性 · Tab 返回草稿"
+        elseif not editor then
+            active = fields(state)
+            cursor = math.max(1, math.min(cursor, #active))
             local path = state.mode == "ui" and ctx.ui or ctx.cpp
             left = { " ● " .. state.kind .. "  ·  " .. vim.fs.basename(path), " 1按钮 2标签 3输入 b更多" }
             for i, f in ipairs(active) do
@@ -495,6 +537,8 @@ function M.open(ctx, state, tree, kinds, continue)
                     value = state.parent.name or state.parent.kind
                 elseif f.typ == "bool" then
                     value = value == false and "否" or "是"
+                elseif f.typ == "properties" then
+                    value = "e  ·  " .. vim.tbl_count(state.properties or {}) .. " 项扩展"
                 elseif f.typ == "next" then
                     value = "s"
                 elseif not value or value == "" then
@@ -509,10 +553,7 @@ function M.open(ctx, state, tree, kinds, continue)
             left[#left + 1] = (other and (" m 切换到 " .. (other == "cpp" and "C++" or ".ui") .. "  ") or " ")
                 .. ((ctx.cpp and not gen.box(state.kind)) and "S 插入并绑定" or "q 取消")
             left[#left + 1] = state.x and " 坐标、尺寸单位为像素"
-                or (
-                    state.mode == "ui" and " 尺寸为最小值 · 行列从 0 开始"
-                    or " 尺寸为固定值 · 行列从 0 开始"
-                )
+                or " 尺寸为最小值 · 行列从 0 开始"
         end
         local marks = {}
         local function icon(node, row, col, selected)
@@ -522,7 +563,8 @@ function M.open(ctx, state, tree, kinds, continue)
             end
             return text
         end
-        local chart, position, dynamic, cell_at, range = diagram(tree, parent, state, focus, width, maxrows, icon)
+        local live = editor and editor.live
+        local chart, position, dynamic, cell_at, range = diagram(tree, parent, state, focus, width, maxrows, icon, live)
         hit, tree_rows = cell_at, {}
         -- Keep the active parent visible when the full breadcrumb is too wide.
         local path = parent.path:gsub(" └ ", " › ")
@@ -550,6 +592,30 @@ function M.open(ctx, state, tree, kinds, continue)
             detail = focus and (n.name or n.kind) or ("插入第 %d 项"):format(position)
         end
         right[2] = "   " .. (range or detail)
+        if live then
+            local info = { right[2] }
+            if live.geometry then
+                table.insert(info, live.geometry)
+            elseif live.minimumSize then
+                table.insert(info, "最小 " .. live.minimumSize)
+            end
+            if live.visible == "false" then
+                table.insert(info, "隐藏")
+            end
+            if live.enabled == "false" then
+                table.insert(info, "禁用")
+            end
+            if live.readOnly == "true" then
+                table.insert(info, "只读")
+            end
+            if live.spacing then
+                table.insert(info, "间距 " .. live.spacing)
+            end
+            if live.contentsMargins then
+                table.insert(info, "边距 " .. live.contentsMargins)
+            end
+            right[2] = table.concat(info, " · ")
+        end
         vim.list_extend(right, chart)
         if dynamic then
             right[#right + 1] = " ! 部分位置由运行时决定，无法检查这些位置是否重叠"
@@ -593,7 +659,9 @@ function M.open(ctx, state, tree, kinds, continue)
             local suffix = count and ("  " .. (expanded[it] and "▾ " or "▸ ") .. count) or ""
             right[row] = prefix .. glyph .. " " .. (it.name or it.kind) .. suffix
         end
-        paint(1, left, focus and 1 + inspect_offset or cursor + 2)
+        if left then
+            paint(1, left, focus and 1 + inspect_offset or cursor + 2)
+        end
         if preview then
             local err = M.validate(tree, state)
             local plan
@@ -706,6 +774,88 @@ function M.open(ctx, state, tree, kinds, continue)
             end)
         end)
     end
+    local function focus_pane(layout)
+        editor.browsing = layout
+        geometry()
+        api.nvim_set_current_win(wins[layout and 2 or 1])
+    end
+    local select_property_node
+    local function properties(browse)
+        local host = {}
+        function host.attach(buf, kind)
+            editor = host
+            host.kind = kind
+            preview = false
+            vim.bo[bufs[1]].bufhidden = "hide"
+            api.nvim_win_set_buf(wins[1], buf)
+            focus_pane(browse == true)
+            return wins[1]
+        end
+        function host.update(values, dirty)
+            if closed or editor ~= host then
+                return
+            end
+            host.live, host.dirty = values, dirty
+            draw()
+        end
+        function host.layout()
+            focus_pane(true)
+        end
+        function host.pick(mouse)
+            if mouse.winid == wins[2] then
+                local x = mouse.screencol - api.nvim_win_get_position(wins[2])[2] - 1
+                local n = hit(mouse.line - header_height, x)
+                select_property_node(tree_rows[mouse.line] or outline.index[n])
+            end
+            focus_pane(false)
+        end
+        function host.detach()
+            if closed or editor ~= host then
+                return
+            end
+            if state.inspect then
+                return close()
+            end
+            editor = nil
+            api.nvim_win_set_buf(wins[1], bufs[1])
+            vim.bo[bufs[1]].bufhidden = "wipe"
+            switch(side, selected)
+        end
+        local props = require("qt-assistant.core.property_editor")
+        if side == 2 then
+            local n = tree[selected]
+            if n.element == "action" or n.spacer then
+                return warn("请选择控件或布局")
+            end
+            props.existing(host, ctx, n, state.mode, not state.inspect and function()
+                close()
+                require("qt-assistant.core.widgets").insert(
+                    ctx[state.mode],
+                    state.parent,
+                    { kind = state.kind, text = state.has_text },
+                    state
+                )
+            end or nil)
+        else
+            props.draft(host, state)
+        end
+    end
+    -- Never switch a property draft to another object implicitly.
+    function select_property_node(index)
+        if not index or side ~= 2 or index == selected then
+            return
+        end
+        if editor.dirty then
+            focus_pane(false)
+            return warn("请先应用或撤回当前属性改动")
+        end
+        local node = tree[index]
+        if not node or node.spacer or node.element == "action" then
+            return
+        end
+        selected = index
+        properties(true)
+    end
     local function edit()
         if side == 2 then
             local node = tree[selected]
@@ -719,6 +869,9 @@ function M.open(ctx, state, tree, kinds, continue)
             return warn("这个控件没有可用的父布局")
         end
         local f = active[cursor]
+        if f.typ == "properties" then
+            return properties()
+        end
         if f.typ == "parent" then
             return choose()
         end
@@ -797,13 +950,43 @@ function M.open(ctx, state, tree, kinds, continue)
         callback = function()
             if not closed then
                 geometry()
-                draw()
+                if editor then
+                    editor.redraw()
+                else
+                    draw()
+                end
             end
         end,
     })
     for i, buf in ipairs(bufs) do
         local function map(key, fn)
-            vim.keymap.set("n", key, fn, { buffer = buf, nowait = true, silent = true })
+            vim.keymap.set("n", key, function()
+                if not editor then
+                    return fn()
+                end
+                if key == "<LeftMouse>" then
+                    return editor.pick(vim.fn.getmousepos())
+                end
+                local steps = {
+                    j = 1,
+                    k = -1,
+                    ["<Down>"] = 1,
+                    ["<Up>"] = -1,
+                    ["<PageDown>"] = page,
+                    ["<PageUp>"] = -page,
+                    gg = -#visible,
+                    G = #visible,
+                }
+                local delta = steps[key]
+                if delta and side == 2 then
+                    local at = math.max(1, math.min(#visible, (rank[selected] or 1) + delta))
+                    while visible[at] and (tree[visible[at]].spacer or tree[visible[at]].element == "action") do
+                        at = at + (delta > 0 and 1 or -1)
+                    end
+                    return select_property_node(visible[at])
+                end
+                focus_pane(false)
+            end, { buffer = buf, nowait = true, silent = true })
         end
         local function move(delta)
             if side == 1 then
@@ -830,6 +1013,7 @@ function M.open(ctx, state, tree, kinds, continue)
             switch(3 - side)
         end)
         map("<CR>", edit)
+        map("e", properties)
         map("<LeftMouse>", click)
         map("p", choose)
         map("o", function()
@@ -947,6 +1131,10 @@ function M.open(ctx, state, tree, kinds, continue)
             end)
         end
     end
-    draw()
+    if state.inspect then
+        properties()
+    else
+        draw()
+    end
 end
 return M
