@@ -221,7 +221,7 @@ function M.collect(source, xml)
 end
 
 local function slots(source, header, item, args)
-    local choices, candidates, counts = {"新建 Lambda"}, {}, {}
+    local choices, candidates, counts = {}, {}, {}
     local body = strip(header):match("class%s+[%w_%s]-" .. item.owner .. "%f[^%w_][^;{]*(%b{})")
     local function record(name, params)
         counts[name] = (counts[name] or 0) + 1
@@ -360,29 +360,17 @@ end
 
 local function insert(ctx, item, code, plan, back, slot)
     local signal = code:match("&[%w_]+::([%w_]+)") or code:match("qOverload<[^>]+>%(&[%w_]+::([%w_]+)%)") or "?"
-    local summary = {
-        "控件      " .. item.expr .. "  （" .. item.class .. "）",
-        "信号      " .. signal,
-    }
-    if plan then
-        summary[#summary + 1] = "槽函数    " .. plan.definition[2]
-    else
-        summary[#summary + 1] = "槽        " .. (slot or "[this]() Lambda")
-    end
-    summary[#summary + 1] = "修改文件"
-    summary[#summary + 1] = "  " .. vim.fs.basename(ctx.cpp) .. "  （插入 connect" .. (plan and " + 槽实现" or "") .. "）"
-    if plan then
-        summary[#summary + 1] = "  " .. vim.fs.basename(ctx.h) .. "  （声明槽）"
-    end
+    local files = vim.fs.basename(ctx.cpp)
+    if plan then files = files .. " + " .. vim.fs.basename(ctx.h) end
     local actions = {
-        {k = "ok", l = "确认生成"},
+        {k = "ok", l = (plan and "创建槽并连接" or "确认生成") .. " · " .. files},
         {k = "diff", l = "查看代码差异"},
         {k = "back", l = "返回上一步"},
         {k = "cancel", l = "取消"},
     }
     local function preview()
         vim.ui.select(actions, {
-            prompt = "4/4 确认信号槽\n" .. table.concat(summary, "\n"),
+            prompt = "4/4 确认信号槽 · " .. item.expr .. "." .. signal .. " → " .. slot,
             format_item = function(a) return a.l end,
         }, function(choice)
             if not choice then return end

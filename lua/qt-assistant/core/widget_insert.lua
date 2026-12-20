@@ -194,7 +194,17 @@ function M.plan(ctx, state)
     for _, s in ipairs(block) do
         result[#result + 1] = indent .. s
     end
-    return { start = at + 1, stop = at, lines = result, child_start = at + 1, preview = block }
+    local plan = { start = at + 1, stop = at, lines = result, child_start = at + 1, preview = block }
+    if state.kind == "QToolBar" or (state.builtins and state.builtins[state.kind]) then
+        for _, source_line in ipairs(source) do
+            local header = source_line:match('^%s*#%s*include%s*[<"]([^>"]+)')
+            if header and (header == "QtWidgets" or header:match("[^/]+$") == state.kind) then return plan end
+        end
+        plan.include = "#include <" .. state.kind .. ">"
+        plan.preview = vim.list_extend({plan.include, ""}, block)
+        plan.child_start = plan.child_start + 1
+    end
+    return plan
 end
 
 return M

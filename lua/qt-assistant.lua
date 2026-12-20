@@ -879,7 +879,11 @@ function M.show_help()
 		"  :QtAddModule <name> <type>   - Add module to project",
 		"  :QtAddModule                 - Interactive module creation",
 		"",
-		"UI Designer (PRD Core Features):",
+		"Widgets and forms:",
+		"  :QtInsertWidget              - Edit properties and preview the layout",
+		"  :QtInsertWidget!             - Full wizard, dynamic widgets and external forms",
+		"  :QtWidgets                   - Manage widgets (g for runtime changes)",
+		"  :QtDocs [symbol]             - Read offline Qt documentation",
 		"  :QtConnect [widget]         - Bind signal to slot",
 		"  :QtNewUi <filename>          - Create new UI file",
 		"  :QtEditUi [filename]         - Edit existing UI file",
@@ -938,8 +942,8 @@ function M.show_help()
 	local buf = vim.api.nvim_create_buf(false, true)
 	vim.api.nvim_buf_set_lines(buf, 0, -1, false, help_text)
 	
-	local width = 60
-	local height = math.min(#help_text + 2, 25)
+	local width = math.max(1, math.min(88, vim.o.columns - 4))
+	local height = math.max(1, math.min(#help_text, 25, vim.o.lines - 4))
 	
 	local win_config = {
 		relative = "editor",
@@ -954,7 +958,7 @@ function M.show_help()
 	}
 	
 	local win = vim.api.nvim_open_win(buf, true, win_config)
-	
+	vim.wo[win].wrap = true
 	vim.api.nvim_win_set_option(win, "number", false)
 	vim.api.nvim_win_set_option(win, "relativenumber", false)
 	vim.api.nvim_buf_set_option(buf, "modifiable", false)

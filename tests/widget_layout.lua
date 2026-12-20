@@ -91,6 +91,13 @@ if vim.env.QT_LAYOUT_FIXTURE then
     vim.fn.writefile(vim.split(nested, "\n"), vim.env.QT_LAYOUT_FIXTURE .. "/nested.ui")
 end
 local panel = require("qt-assistant.core.widget_panel")
+state.builtins = { QPushButton = true }
+local cpp_plan = assert(widgets.plan(ctx, state))
+assert(cpp_plan.include == "#include <QPushButton>" and cpp_plan.preview[1] == cpp_plan.include)
+assert(cpp_plan.child_start == cpp_plan.start + 1)
+local with_header = cpp .. "\n#include <QtWidgets/QPushButton>"
+assert(not widgets.plan({ source = with_header }, state).include)
+state.builtins = nil
 state.parent, state.rowspan, state.colspan = nodes.grid, 1, 1
 state.grid_row = 0
 assert(panel.validate(tree, state):find("label"))

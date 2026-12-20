@@ -1339,7 +1339,7 @@ check('QtConnect discovers Designer and C++ senders and inserts once', function(
     local ok, err = pcall(function()
         local answer, warning, step
         vim.notify = function(msg) warning = msg end
-        vim.ui.select = function(items, _, cb)
+        vim.ui.select = function(items, opts, cb)
             step = step + 1
             if step == 1 then
                 eq(#items, 4)
@@ -1353,11 +1353,14 @@ check('QtConnect discovers Designer and C++ senders and inserts once', function(
                 cb(items[1])
             elseif step == 3 then
                 local existing = {}
+                local lambdas = 0
                 for _, option in ipairs(items) do
+                    if option.k == 'lambda' then lambdas = lambdas + 1 end
                     if option.k == 'existing' then
                         existing[#existing + 1] = option.slot
                     end
                 end
+                eq(lambdas, 1)
                 truthy(vim.tbl_contains(existing, 'check'))
                 truthy(not vim.tbl_contains(existing, 'wrong'))
                 for _, option in ipairs(items) do
@@ -1365,6 +1368,8 @@ check('QtConnect discovers Designer and C++ senders and inserts once', function(
                 end
                 error('save option missing')
             else
+                truthy(not opts.prompt:find('\n', 1, true))
+                truthy(opts.prompt:find('clicked', 1, true))
                 cb(answer and items[1] or nil)
             end
         end

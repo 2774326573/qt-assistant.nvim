@@ -573,20 +573,15 @@ function confirm_and_apply(ctx, state, back)
             child_start = anchor + 1, child_end = anchor + #indented }
     end
 
-    local summary = {
-        "控件      " .. state.kind .. "  objectName=" .. state.name,
-        "父容器    " .. state.parent.path,
-        "生成方式  " .. (state.mode == "ui" and "修改 " .. vim.fs.basename(ctx.ui) or "生成 C++ 代码 → " .. vim.fs.basename(ctx.cpp)),
-        "绑定      " .. (state.binding and "是（向导）" or "暂不"),
-    }
+    local confirm = state.binding and "确认插入并绑定" or "确认插入"
     local actions = {
-        { key = "confirm", label = "确认插入" },
+        { key = "confirm", label = confirm .. " · " .. vim.fs.basename(target_path) },
         { key = "preview", label = "查看代码预览" },
         { key = "back", label = "返回上一步" },
         { key = "cancel", label = "取消" },
     }
     vim.ui.select(actions, {
-        prompt = "5/5 预览并确认\n" .. table.concat(summary, "\n"),
+        prompt = "5/5 预览并确认 · " .. state.kind .. " " .. state.name .. " → " .. state.parent.path,
         format_item = function(a) return a.label end,
     }, function(choice)
         if not choice then return end
@@ -703,15 +698,11 @@ local function apply(ctx, state, action)
     if not target or not unchanged() then return end
     vim.bo[target].buflisted = true
     api.nvim_buf_set_lines(target, plan.start-1, plan.stop, false, plan.lines)
-    if state.mode=="cpp" and (builtin[state.kind] or state.kind=="QToolBar") then
-        local include="#include <"..state.kind..">"
-        if not ctx.source:find(include,1,true) and not ctx.source:find("#include <QtWidgets>",1,true) then
-            api.nvim_buf_call(target,function()
-                vim.cmd("undojoin")
-                api.nvim_buf_set_lines(target,0,0,false,{include})
-            end)
-            plan.child_start=plan.child_start+1
-        end
+    if plan.include then
+        api.nvim_buf_call(target, function()
+            vim.cmd("undojoin")
+            api.nvim_buf_set_lines(target, 0, 0, false, {plan.include})
+        end)
     end
     if api.nvim_get_current_buf() ~= target then vim.cmd("sbuffer " .. target) end
     api.nvim_win_set_cursor(0, {plan.child_start,0})
@@ -749,7 +740,7 @@ function M.insert(file, preferred, kind)
     local state = {
         mode = (file == ctx.cpp or ctx.xml == "") and "cpp" or "ui",
         kind = kind.kind, has_text = kind.text, text = "", width = "", height = "", tooltip = "",
-        preferred = preferred,
+        preferred = preferred, builtins = builtin,
     }
     require("qt-assistant.core.widget_panel").open(ctx, state, tree, panel_kinds(ctx), function(action)
         apply(ctx, state, action)
