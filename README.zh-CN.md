@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  [English](README.md) | **简体中文**
+  <a href="README.md">English</a> | <b>简体中文</b> | <a href="#界面截图">界面截图</a>
 </p>
 
 <p align="center">
@@ -16,13 +16,19 @@
   <img src="https://img.shields.io/badge/Qt-5.15%20%7C%206.x-41cd52?style=flat-square" alt="Qt" />
 </p>
 
----
+![左侧编辑控件属性，右侧预览新增的保存按钮](docs/screenshots/widgets.png)
+
+在窗体或 C++ 文件中运行 `:QtInsertWidget`。右侧橙色标记显示新按钮的插入位置。[查看全部 52 张界面截图](#界面截图)。
 
 ## ✨ 特性速览
 
 | 功能 | 说明 | 入口 |
 | --- | --- | --- |
 | 🗂 工程管理 | 标准结构创建/打开 Qt 工程，支持多模块工作区 | `:QtNewProject` |
+| 控件面板 | 查看属性、选择父级，预览窗体 XML 或 C++ 改动 | `:QtInsertWidget` |
+| 动态控件 | 按需创建控件或加载外部窗体 | `:QtInsertWidget!` |
+| 信号槽 | 绑定信号、查看已有连接、检查排队连接的参数类型 | `:QtConnect`、`:QtEvents`、`:QtCheckMetaTypes` |
+| 离线文档 | 搜索符号、定位成员、查看插图 | `:QtDocs` |
 | 🎨 UI Designer | 创建/编辑 `.ui` 并一键唤起 Qt Designer | `:QtDesigner` |
 | ⚙️ 类生成 | 基于 `uic` 从 `.ui` 生成配套 C++ 类 | `:QtCreateClass` |
 | 🔨 构建系统 | CMake / qmake / xmake 自动探测，CMake Presets | `:QtBuild` |
@@ -39,7 +45,8 @@
 ```lua
 {
     "2774326573/qt-assistant.nvim",
-    cmd = { "QtAssistant", "QtNewProject", "QtDesigner", "QtBuild", "QtRun" }, -- 按需加载
+    cmd = { "QtAssistant", "QtInsertWidget", "QtWidgets", "QtDocs", "QtConnect",
+        "QtNewProject", "QtDesigner", "QtBuild", "QtRun" }, -- 按需加载
     config = function()
         require('qt-assistant').setup({
             enable_default_keymaps = true,
@@ -74,7 +81,7 @@ use { '2774326573/qt-assistant.nvim', config = function() require('qt-assistant'
 | --- | --- |
 | [docs/USAGE.zh-CN.md](docs/USAGE.zh-CN.md) | 全部命令、Keymaps、工作流、调试、xmake、vcpkg、CMake Presets、故障排查 |
 | [docs/ARCHITECTURE.zh-CN.md](docs/ARCHITECTURE.zh-CN.md) | 分层架构与模块地图（app / core / ui / templates） |
-| [docs/TOOLCHAIN.zh-CN.md](docs/TOOLCHAIN.md) | Qt 工具链自动探测、广播、宿主选择与持久化 |
+| [docs/TOOLCHAIN.zh-CN.md](docs/TOOLCHAIN.zh-CN.md) | Qt 工具链自动探测、广播、宿主选择与持久化 |
 | [docs/TEMPLATES.zh-CN.md](docs/TEMPLATES.zh-CN.md) | 模板目录、占位符语法、宿主自定义接口 |
 | [docs/NEW_FEATURES.md](docs/NEW_FEATURES.md) | 特性迭代记录 |
 
@@ -82,7 +89,11 @@ use { '2774326573/qt-assistant.nvim', config = function() require('qt-assistant'
 
 运行 `:QtAssistant` 打开中文菜单。按对应的字母、用方向键选择后回车，或直接点击。菜单内 `A` 构建并运行，`q` 关闭菜单。
 
-在 Qt 源文件或 `.ui` 中运行 `:QtInsertWidget`（`<leader>Qi`），或在 `:QtWidgets` 中选中布局按 `a`。面板优先向当前文件插入，左上角显示目标文件。右侧用 `+` 标出插入位置，网格行列从 0 开始。
+启用内置快捷键时，默认按 `<leader>qi` 打开控件面板。截图使用 `keymaps = { prefix = '<leader>Q' }`，对应 `<leader>Qi`。用 `:QtHelp` 可查看实际生效的按键。
+
+运行 `:QtInsertWidget!` 或在菜单里按 `w` 打开完整向导，可以创建动态控件，也可以通过 QUiLoader 加载外部窗体。在 `:QtWidgets` 中按 `g` 可生成运行时创建、替换或移除控件的代码。
+
+在 Qt 源文件或 `.ui` 中运行 `:QtInsertWidget`，或在 `:QtWidgets` 中选中布局按 `a`。面板优先向当前文件插入，左上角显示目标文件。右侧用 `+` 标出插入位置，网格行列从 0 开始。
 
 - `1` 按钮、`2` 标签、`3` 单行输入框，`b` 查看全部类型，`t` 修改文本。
 - 点击属性或用 `j/k` 选择后回车编辑。左右方向键微调数值，`p` 搜索父级。点击右侧空单元格可指定网格位置，已知占用范围会阻止重叠插入。
@@ -184,6 +195,258 @@ require('qt-assistant').setup({
 真实 Qt5 验收：`cmake -S tests/fixtures/metatype -B /tmp/qt-metatype`、
 `cmake --build /tmp/qt-metatype`，然后运行
 `nvim --headless -n -i NONE -u tests/minimal_init.lua -l tests/metatypes_acceptance.lua /tmp/qt-metatype/QtMetatypeProbe`。
+
+## 界面截图
+
+展开下方分组可按操作顺序查看截图。截图采自 Neovim 的界面网格，使用示例工程、Tokyo Night 主题和 Snacks 选择器。字体与选择器外观随配置而异。
+
+<details>
+<summary><strong>快捷菜单与按键</strong> (3)</summary>
+
+**用 `:QtAssistant` 打开快捷菜单**
+
+![用 :QtAssistant 打开快捷菜单](docs/screenshots/menu.png)
+
+**用 `:QtHelp` 查看命令**
+
+![用 :QtHelp 查看命令](docs/screenshots/help.png)
+
+**在帮助中按 `G` 查看当前生效的快捷键**
+
+![在帮助中按 G 查看当前生效的快捷键](docs/screenshots/keys.png)
+
+</details>
+
+<details>
+<summary><strong>创建工程、模块和类</strong> (8)</summary>
+
+**选择工程模板**
+
+![选择工程模板](docs/screenshots/project.png)
+
+**选择 CMake、xmake 或同时生成两套构建文件**
+
+![选择 CMake、xmake 或同时生成两套构建文件](docs/screenshots/systems.png)
+
+**选择 C++ 标准**
+
+![选择 C++ 标准](docs/screenshots/standard.png)
+
+**选择 Qt Test 或 GoogleTest**
+
+![选择 Qt Test 或 GoogleTest](docs/screenshots/testing.png)
+
+**用 `:QtAddModule` 选择模块类型**
+
+![用 :QtAddModule 选择模块类型](docs/screenshots/module.png)
+
+**用 `:QtCreateClass` 选择类模板**
+
+![用 :QtCreateClass 选择类模板](docs/screenshots/class.png)
+
+**用 `:QtEditUi` 选择窗体**
+
+![用 :QtEditUi 选择窗体](docs/screenshots/forms.png)
+
+**在带依赖清单的工程中选择第三方库来源**
+
+![在带依赖清单的工程中选择第三方库来源](docs/screenshots/dependencies.png)
+
+</details>
+
+<details>
+<summary><strong>插入控件与预览代码</strong> (6)</summary>
+
+**按 `b` 选择控件或布局**
+
+![按 b 选择控件或布局](docs/screenshots/kinds.png)
+
+**按 `Tab` 查看已有输入框的属性和源码位置**
+
+![按 Tab 查看已有输入框的属性和源码位置](docs/screenshots/inspect.png)
+
+**检查网格位置冲突**
+
+![检查网格位置冲突](docs/screenshots/conflict.png)
+
+**按 `v` 预览将写入 .ui 的 XML**
+
+![按 v 预览将写入 .ui 的 XML](docs/screenshots/ui-preview.png)
+
+**预览 C++ 代码和需要补充的头文件**
+
+![预览 C++ 代码和需要补充的头文件](docs/screenshots/cpp-preview.png)
+
+**按 `a` 插入后继续添加下一个控件**
+
+![按 a 插入后继续添加下一个控件](docs/screenshots/repeat.png)
+
+</details>
+
+<details>
+<summary><strong>大窗体、工具栏与窄屏</strong> (6)</summary>
+
+**251 个节点的窗体精简为 8 个父级**
+
+![251 个节点的窗体精简为 8 个父级](docs/screenshots/overview.png)
+
+**按 `p` 搜索主窗口、中心控件、布局或工具栏**
+
+![按 p 搜索主窗口、中心控件、布局或工具栏](docs/screenshots/parents.png)
+
+**按空格展开单个网格布局**
+
+![按空格展开单个网格布局](docs/screenshots/branch.png)
+
+**在已有工具栏上预览新按钮**
+
+![在已有工具栏上预览新按钮](docs/screenshots/toolbar.png)
+
+**窄屏下编辑属性**
+
+![窄屏下编辑属性](docs/screenshots/narrow.png)
+
+**按 `Tab` 切换到布局视图**
+
+![按 Tab 切换到布局视图](docs/screenshots/narrow-tree.png)
+
+</details>
+
+<details>
+<summary><strong>控件管理与动态生成</strong> (8)</summary>
+
+**用 `:QtWidgets` 查看控件层级**
+
+![用 :QtWidgets 查看控件层级](docs/screenshots/manager.png)
+
+**按 `e` 编辑标签属性**
+
+![按 e 编辑标签属性](docs/screenshots/properties.png)
+
+**用 `:QtInsertWidget!` 选择生成方式**
+
+![用 :QtInsertWidget! 选择生成方式](docs/screenshots/wizard.png)
+
+**进入五步控件向导**
+
+![进入五步控件向导](docs/screenshots/wizard-types.png)
+
+**在管理器中按 `g` 选择运行时创建、替换或移除控件**
+
+![在管理器中按 g 选择运行时创建、替换或移除控件](docs/screenshots/manage-dynamic.png)
+
+**选择初始化、控件信号或自定义信号作为触发条件**
+
+![选择初始化、控件信号或自定义信号作为触发条件](docs/screenshots/triggers.png)
+
+**确认前检查动态控件的代码差异**
+
+![确认前检查动态控件的代码差异](docs/screenshots/dynamic-preview.png)
+
+**预览用 QUiLoader 加载外部 .ui 的代码**
+
+![预览用 QUiLoader 加载外部 .ui 的代码](docs/screenshots/loader.png)
+
+</details>
+
+<details>
+<summary><strong>信号槽、事件与排队连接</strong> (7)</summary>
+
+**用 `:QtConnect` 选择发送信号的控件**
+
+![用 :QtConnect 选择发送信号的控件](docs/screenshots/connect.png)
+
+**选择输入框信号**
+
+![选择输入框信号](docs/screenshots/signals.png)
+
+**选择槽函数或新建 Lambda**
+
+![选择槽函数或新建 Lambda](docs/screenshots/slot.png)
+
+**核对连接和目标文件**
+
+![核对连接和目标文件](docs/screenshots/binding.png)
+
+**查看生成的 connect 语句**
+
+![查看生成的 connect 语句](docs/screenshots/connect-diff.png)
+
+**用 `:QtEvents` 查看已有连接**
+
+![用 :QtEvents 查看已有连接](docs/screenshots/events.png)
+
+**用 `:QtCheckMetaTypes` 检查自定义参数类型**
+
+![用 :QtCheckMetaTypes 检查自定义参数类型](docs/screenshots/metatypes.png)
+
+</details>
+
+<details>
+<summary><strong>构建、运行与调试检查</strong> (6)</summary>
+
+**在可选工具链模块中选择本地 Qt 编译套件**
+
+![在可选工具链模块中选择本地 Qt 编译套件](docs/screenshots/kit.png)
+
+**用 `:QtSelectBuildMode` 选择构建模式**
+
+![用 :QtSelectBuildMode 选择构建模式](docs/screenshots/mode.png)
+
+**用 `:QtBuildPreset` 选择 CMake 预设**
+
+![用 :QtBuildPreset 选择 CMake 预设](docs/screenshots/presets.png)
+
+**用 `:QtScripts` 查看工程脚本**
+
+![用 :QtScripts 查看工程脚本](docs/screenshots/scripts.png)
+
+**用 `:QtOutput` 查看示例程序的运行输出**
+
+![用 :QtOutput 查看示例程序的运行输出](docs/screenshots/output.png)
+
+**用 `:QtDebugStatus` 排查缺少调试适配器的问题**
+
+![用 :QtDebugStatus 排查缺少调试适配器的问题](docs/screenshots/debug.png)
+
+如需工具链选择器，在插件初始化后调用 `require("qt-assistant.core.toolchain").setup()`，再执行 `:QtSelectKit`。
+
+</details>
+
+<details>
+<summary><strong>离线文档与插图</strong> (7)</summary>
+
+**用 `:QtDocs` 搜索 QBoxLayout**
+
+![用 :QtDocs 搜索 QBoxLayout](docs/screenshots/docs-search.png)
+
+**用 `:QtDocs QString::arg` 直接定位函数**
+
+![用 :QtDocs QString::arg 直接定位函数](docs/screenshots/docs.png)
+
+**配合 outline.nvim 浏览 QGridLayout 章节**
+
+![配合 outline.nvim 浏览 QGridLayout 章节](docs/screenshots/outline.png)
+
+**按 `gs` 筛选本页成员和章节**
+
+![按 gs 筛选本页成员和章节](docs/screenshots/members.png)
+
+**按 `gi` 查看水平布局插图**
+
+![按 gi 查看水平布局插图](docs/screenshots/figure.png)
+
+**查看网格布局示例**
+
+![查看网格布局示例](docs/screenshots/grid-figure.png)
+
+**浏览 QColor 的多张插图**
+
+![浏览 QColor 的多张插图](docs/screenshots/colors.png)
+
+阅读器中展示的节选和插图来自 The Qt Company 及贡献者编写的 [Qt 6 文档](https://doc.qt.io/qt-6/)。
+
+</details>
 
 ## 🧪 测试
 

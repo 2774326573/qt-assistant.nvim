@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  **English** | [简体中文](README.zh-CN.md)
+  <b>English</b> | <a href="README.zh-CN.md">简体中文</a> | <a href="#screenshots">Screenshots</a>
 </p>
 
 <p align="center">
@@ -16,13 +16,19 @@
   <img src="https://img.shields.io/badge/Qt-5.15%20%7C%206.x-41cd52?style=flat-square" alt="Qt" />
 </p>
 
----
+![Edit properties on the left and see where the new Save button fits on the right](docs/screenshots/widgets.png)
+
+Open `:QtInsertWidget` in a form or C++ file. The orange cell marks the new button. [Browse all 52 screenshots](#screenshots).
 
 ## ✨ Features
 
 | Feature | Description | Entry |
 | --- | --- | --- |
 | 🗂 Project management | Create/open Qt projects with standard structure, multi-module workspaces | `:QtNewProject` |
+| Widget panel | Inspect properties, choose a parent and preview changes to form XML or C++ | `:QtInsertWidget` |
+| Runtime widgets | Create widgets on demand or load external forms | `:QtInsertWidget!` |
+| Signals and slots | Connect widgets, inspect existing connections and check queued argument types | `:QtConnect`, `:QtEvents`, `:QtCheckMetaTypes` |
+| Offline documentation | Search by symbol, jump to members and view diagrams | `:QtDocs` |
 | 🎨 UI Designer | Create/edit `.ui` files and launch Qt Designer in one key | `:QtDesigner` |
 | ⚙️ Class generation | Generate paired C++ classes from `.ui` files via `uic` | `:QtCreateClass` |
 | 🔨 Build system | Auto-detects CMake / qmake / xmake, CMake Presets support | `:QtBuild` |
@@ -39,7 +45,8 @@
 ```lua
 {
     "2774326573/qt-assistant.nvim",
-    cmd = { "QtAssistant", "QtNewProject", "QtDesigner", "QtBuild", "QtRun" }, -- lazy-load
+    cmd = { "QtAssistant", "QtInsertWidget", "QtWidgets", "QtDocs", "QtConnect",
+        "QtNewProject", "QtDesigner", "QtBuild", "QtRun" }, -- lazy-load
     config = function()
         require('qt-assistant').setup({
             enable_default_keymaps = true,  -- <leader>q* keymaps
@@ -83,7 +90,11 @@ Keymaps (Leader + q): `qa` main UI · `qp/qo` project · `qu/qe/qd` UI · `qb/qr
 
 Open `:QtAssistant` and press a shortcut, click an item or use the arrow keys and Enter. In the menu, `A` builds and runs the project and `q` closes the menu.
 
-Run `:QtInsertWidget` (`<leader>Qi`) in a Qt source file or form, or press `a` on a layout in `:QtWidgets`. The panel prefers the current file and shows its target at the top left. Follow the `+` marker on the right. Grid coordinates start at zero.
+With built-in keymaps enabled, `<leader>qi` opens the widget panel. The screenshots use `keymaps = { prefix = '<leader>Q' }`, which changes the shortcut to `<leader>Qi`. Run `:QtHelp` to see your active mappings.
+
+Use `:QtInsertWidget!` or press `w` in the menu to open the full wizard. It also supports runtime widgets and external forms loaded with QUiLoader. In `:QtWidgets`, press `g` to generate code to create, replace or remove widgets at runtime.
+
+Run `:QtInsertWidget` in a Qt source file or form, or press `a` on a layout in `:QtWidgets`. The panel prefers the current file and shows its target at the top left. Follow the `+` marker on the right. Grid coordinates start at zero.
 
 - Choose a button with `1`, label with `2`, line edit with `3` or any type with `b`. Press `t` to change the text.
 - Click a property or select it with `j/k` and press Enter. Use the arrow keys to adjust numbers and `p` to change the parent. Click an empty grid cell to move the draft. Known overlaps are blocked.
@@ -154,6 +165,258 @@ require('qt-assistant').setup({
     vcpkg = { enabled = false },              -- vcpkg support
 })
 ```
+
+## Screenshots
+
+Expand a group to follow a workflow. These captures use Neovim’s UI grid with a sample project, Tokyo Night and Snacks pickers. Fonts and pickers depend on your configuration.
+
+<details>
+<summary><strong>Quick menu and keyboard shortcuts</strong> (3)</summary>
+
+**Open the command menu with `:QtAssistant`**
+
+![Open the command menu with :QtAssistant](docs/screenshots/menu.png)
+
+**Browse commands with `:QtHelp`**
+
+![Browse commands with :QtHelp](docs/screenshots/help.png)
+
+**Press `G` in help to see the active keymaps**
+
+![Press G in help to see the active keymaps](docs/screenshots/keys.png)
+
+</details>
+
+<details>
+<summary><strong>Creating projects, modules and classes</strong> (8)</summary>
+
+**Select a project template**
+
+![Select a project template](docs/screenshots/project.png)
+
+**Generate CMake, xmake or both**
+
+![Generate CMake, xmake or both](docs/screenshots/systems.png)
+
+**Choose the C++ standard**
+
+![Choose the C++ standard](docs/screenshots/standard.png)
+
+**Set up Qt Test or GoogleTest**
+
+![Set up Qt Test or GoogleTest](docs/screenshots/testing.png)
+
+**Choose a module type with `:QtAddModule`**
+
+![Choose a module type with :QtAddModule](docs/screenshots/module.png)
+
+**Choose a base class with `:QtCreateClass`**
+
+![Choose a base class with :QtCreateClass](docs/screenshots/class.png)
+
+**Select a form with `:QtEditUi`**
+
+![Select a form with :QtEditUi](docs/screenshots/forms.png)
+
+**Choose a library source in a project with a dependency manifest**
+
+![Choose a library source in a project with a dependency manifest](docs/screenshots/dependencies.png)
+
+</details>
+
+<details>
+<summary><strong>Inserting widgets and reviewing code</strong> (6)</summary>
+
+**Press `b` to choose a widget or layout**
+
+![Press b to choose a widget or layout](docs/screenshots/kinds.png)
+
+**Inspect an existing input field with `Tab`**
+
+![Inspect an existing input field with Tab](docs/screenshots/inspect.png)
+
+**Check which grid cell is already occupied**
+
+![Check which grid cell is already occupied](docs/screenshots/conflict.png)
+
+**Press `v` to review the form XML**
+
+![Press v to review the form XML](docs/screenshots/ui-preview.png)
+
+**Review C++ code and the missing header**
+
+![Review C++ code and the missing header](docs/screenshots/cpp-preview.png)
+
+**Press `a` to insert and start the next widget**
+
+![Press a to insert and start the next widget](docs/screenshots/repeat.png)
+
+</details>
+
+<details>
+<summary><strong>Large forms, toolbars and narrow windows</strong> (6)</summary>
+
+**Show just eight parents in a 251-item form**
+
+![Show just eight parents in a 251-item form](docs/screenshots/overview.png)
+
+**Press `p` to find a parent by name**
+
+![Press p to find a parent by name](docs/screenshots/parents.png)
+
+**Expand a single grid with Space**
+
+![Expand a single grid with Space](docs/screenshots/branch.png)
+
+**Preview a button on an existing toolbar**
+
+![Preview a button on an existing toolbar](docs/screenshots/toolbar.png)
+
+**Edit properties in a narrow window**
+
+![Edit properties in a narrow window](docs/screenshots/narrow.png)
+
+**Press `Tab` to switch to the layout**
+
+![Press Tab to switch to the layout](docs/screenshots/narrow-tree.png)
+
+</details>
+
+<details>
+<summary><strong>Widget management and runtime changes</strong> (8)</summary>
+
+**Browse the form hierarchy with `:QtWidgets`**
+
+![Browse the form hierarchy with :QtWidgets](docs/screenshots/manager.png)
+
+**Edit a label with `e`**
+
+![Edit a label with e](docs/screenshots/properties.png)
+
+**Choose a generation mode with `:QtInsertWidget!`**
+
+![Choose a generation mode with :QtInsertWidget!](docs/screenshots/wizard.png)
+
+**Start the five-step wizard**
+
+![Start the five-step wizard](docs/screenshots/wizard-types.png)
+
+**Press `g` in the manager to create, replace or remove a widget at runtime**
+
+![Press g in the manager to create, replace or remove a widget at runtime](docs/screenshots/manage-dynamic.png)
+
+**Choose a trigger for a runtime change**
+
+![Choose a trigger for a runtime change](docs/screenshots/triggers.png)
+
+**Review a runtime change before applying it**
+
+![Review a runtime change before applying it](docs/screenshots/dynamic-preview.png)
+
+**Review the generated QUiLoader code for an external form**
+
+![Review the generated QUiLoader code for an external form](docs/screenshots/loader.png)
+
+</details>
+
+<details>
+<summary><strong>Signals, slots and queued connections</strong> (7)</summary>
+
+**Choose a sender with `:QtConnect`**
+
+![Choose a sender with :QtConnect](docs/screenshots/connect.png)
+
+**Choose a signal from the input field**
+
+![Choose a signal from the input field](docs/screenshots/signals.png)
+
+**Select a slot or create a lambda**
+
+![Select a slot or create a lambda](docs/screenshots/slot.png)
+
+**Check the connection and target file**
+
+![Check the connection and target file](docs/screenshots/binding.png)
+
+**Review the generated connect call**
+
+![Review the generated connect call](docs/screenshots/connect-diff.png)
+
+**Inspect existing connections with `:QtEvents`**
+
+![Inspect existing connections with :QtEvents](docs/screenshots/events.png)
+
+**Check custom signal argument types with `:QtCheckMetaTypes`**
+
+![Check custom signal argument types with :QtCheckMetaTypes](docs/screenshots/metatypes.png)
+
+</details>
+
+<details>
+<summary><strong>Build, run and debugger diagnostics</strong> (6)</summary>
+
+**Select a local compiler kit with the optional toolchain module**
+
+![Select a local compiler kit with the optional toolchain module](docs/screenshots/kit.png)
+
+**Choose a build mode with `:QtSelectBuildMode`**
+
+![Choose a build mode with :QtSelectBuildMode](docs/screenshots/mode.png)
+
+**Select a CMake preset with `:QtBuildPreset`**
+
+![Select a CMake preset with :QtBuildPreset](docs/screenshots/presets.png)
+
+**Browse project tasks with `:QtScripts`**
+
+![Browse project tasks with :QtScripts](docs/screenshots/scripts.png)
+
+**View the sample application's output with `:QtOutput`**
+
+![View the sample application's output with :QtOutput](docs/screenshots/output.png)
+
+**Use `:QtDebugStatus` to diagnose a missing debug adapter**
+
+![Use :QtDebugStatus to diagnose a missing debug adapter](docs/screenshots/debug.png)
+
+For the optional kit picker, call `require("qt-assistant.core.toolchain").setup()` after plugin setup, then run `:QtSelectKit`.
+
+</details>
+
+<details>
+<summary><strong>Offline documentation and diagrams</strong> (7)</summary>
+
+**Search for QBoxLayout with `:QtDocs`**
+
+![Search for QBoxLayout with :QtDocs](docs/screenshots/docs-search.png)
+
+**Go directly to a method with `:QtDocs QString::arg`**
+
+![Go directly to a method with :QtDocs QString::arg](docs/screenshots/docs.png)
+
+**Read QGridLayout alongside the outline.nvim sidebar**
+
+![Read QGridLayout alongside the outline.nvim sidebar](docs/screenshots/outline.png)
+
+**Press `gs` to filter members and sections**
+
+![Press gs to filter members and sections](docs/screenshots/members.png)
+
+**Press `gi` to open a horizontal layout diagram**
+
+![Press gi to open a horizontal layout diagram](docs/screenshots/figure.png)
+
+**Inspect the grid layout example**
+
+![Inspect the grid layout example](docs/screenshots/grid-figure.png)
+
+**Browse the QColor diagrams**
+
+![Browse the QColor diagrams](docs/screenshots/colors.png)
+
+The reader shows excerpts and diagrams from [Qt 6 Documentation](https://doc.qt.io/qt-6/) by The Qt Company and contributors.
+
+</details>
 
 ## 🧪 Tests
 

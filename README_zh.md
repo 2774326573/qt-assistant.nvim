@@ -1,5 +1,7 @@
 # Neovim Qt 助手
 
+> [新版中文文档](README.zh-CN.md) · [界面截图](README.zh-CN.md#界面截图) · [English](README.md)
+
 一个简化的Neovim Qt开发插件，提供必要的Qt项目管理和UI设计工具，无需离开编辑器。
 
 ## 功能特性
