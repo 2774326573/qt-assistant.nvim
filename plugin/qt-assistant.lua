@@ -127,10 +127,11 @@ vim.api.nvim_create_user_command('QtEvents', function()
 end, { desc = '事件管理器：列出 connect 与自动连接' })
 
 -- 控件插入 / 管理（对齐 WpfInsertWidget / WpfWidgets / WpfWidgetProperties / WpfNewControl）
-vim.api.nvim_create_user_command('QtInsertWidget', function()
+vim.api.nvim_create_user_command('QtInsertWidget', function(opts)
     if not ensure_loaded() then return end
+    if opts.bang then return require('qt-assistant.core.widgets').wizard() end
     require('qt-assistant').insert_widget()
-end, { desc = '控件插入向导（类型→属性→容器→信号槽→预览）' })
+end, { bang = true, desc = '控件面板（加 ! 打开完整向导和动态加载）' })
 
 vim.api.nvim_create_user_command('QtWidgets', function()
     if not ensure_loaded() then return end

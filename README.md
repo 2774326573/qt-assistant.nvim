@@ -79,6 +79,26 @@ Keymaps (Leader + q): `qa` main UI · `qp/qo` project · `qu/qe/qd` UI · `qb/qr
 | [docs/TEMPLATES.md](docs/TEMPLATES.md) | Template directory, placeholder syntax, host customization API |
 | [docs/NEW_FEATURES.md](docs/NEW_FEATURES.md) | Feature iteration log |
 
+### Quick menu and widget panel
+
+Open `:QtAssistant` and press a shortcut, click an item or use the arrow keys and Enter. In the menu, `A` builds and runs the project and `q` closes the menu.
+
+Run `:QtInsertWidget` (`<leader>Qi`) in a Qt source file or form, or press `a` on a layout in `:QtWidgets`. The panel prefers the current file and shows its target at the top left. Follow the `+` marker on the right. Grid coordinates start at zero.
+
+- Choose a button with `1`, label with `2`, line edit with `3` or any type with `b`. Press `t` to change the text.
+- Click a property or select it with `j/k` and press Enter. Use the arrow keys to adjust numbers and `p` to change the parent. Click an empty grid cell to move the draft. Known overlaps are blocked.
+- Press `Tab` to browse existing controls with `j/k` and inspect their properties and source locations. Enter selects the enclosing layout. Another `Tab` returns to the draft. Narrow screens show one pane at a time.
+- Use `m` to switch between available form and C++ targets and `v` to toggle code preview.
+- Press `s` to insert, `a` to insert and add another, or `S` to insert and bind a signal. Changes stay in the buffer and can be undone with `u`. Press `q` or Esc to discard only the current draft.
+
+Opening the panel reads current buffers and related files. It recognizes form XML and common C++ constructors, setters and layout calls. The diagram shows logical positions. Runtime branches, loops and final pixel sizes can differ.
+
+Large forms open with a compact parent tree beneath a local diagram. Press `o` to toggle all controls. Use `Tab` to focus the tree, Space to show or hide a parent's immediate controls, Page Up / Page Down to scroll, and `gg` / `G` to jump to the ends. Press `p` to find a parent directly.
+
+The diagram shows each control's icon and caption, falling back to its name. Select a tree entry to inspect its class, source location and properties on the left. Set `vim.g.qt_assistant_icons = false` to use short text labels without a Nerd Font.
+
+Choosing the main window or its central widget targets the existing central layout when available. An empty main window in a form gets a central widget and layout on first insertion. Toolbars accept widgets. To add a toolbar to the main window, press `b` and choose `QToolBar`.
+
 ### Offline docs `:QtDocs` (zero-config)
 
 `setup()` runs an async bootstrap (never blocks startup):
@@ -101,7 +121,11 @@ require('qt-assistant').setup({
 })
 ```
 
-Usage: put the cursor on a symbol and press `<leader>qh`, or run `:QtDocs <symbol>` (Tab-completed); pages render in-buffer as markdown (tables, fenced code) with a jumpable outline tree.
+Place the cursor on a symbol and press `<leader>qh`, or run `:QtDocs QString::arg` with Tab completion. The reader uses the member anchor when available, preserves signatures and code examples, and opens below the source on narrow screens. Press `gO` to toggle the outline, `gx` to open the local HTML page with its diagrams in your browser, or `q` to close the document.
+
+Use `]l` and `[l` to move between highlighted links, or `]]` and `[[` to move between sections. Enter follows a member or related page in the same window, or opens a local illustration in your image viewer. Use `Ctrl-o` and `Ctrl-i` to go back and forward with the cursor and scroll position restored.
+
+Press `gs` for the current page's member and section picker. Property entries include accessor names such as `setVisible()`. Press `gi` to preview a local figure in Neovim with optional ImageMagick 7 (`magick`) and a terminal supporting half-block characters. Use `n` / `p` to browse, `+` / `-` to zoom, `hjkl` to pan, `0` to fit, `gx` to open the original, and `q` or Esc to return.
 
 > 简体中文文档：每个专题都有 `docs/*.zh-CN.md` 版本，README 中文版见 [README.zh-CN.md](README.zh-CN.md)。
 

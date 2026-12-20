@@ -433,84 +433,31 @@ end
 
 --- Open a docset page inside a nvim buffer.
 function M.open_page(entry)
-    local cfg = require("qt-assistant.core.config").get()
-    local docs = cfg.docs or {}
+    local docs = require("qt-assistant.core.config").get().docs or {}
     ensure_docset(docs, function(docset)
-        if not docset then
-            return
-        end
+        if not docset then return end
         local python = find_python(docs)
-        local argv = { python, script_path(), "render", docset, entry.path }
-        if online_enabled(docs) then
-            table.insert(argv, "--fetch-online")
-        end
-
-        vim.system(argv, { text = true }, function(res)
-            vim.schedule(function()
-                if res.code ~= 0 or not res.stdout or res.stdout == "" then
+        local function load(item, cb)
+            local argv = { python, script_path(), "render", docset, item.path, "--json" }
+            if online_enabled(docs) then table.insert(argv, "--fetch-online") end
+            vim.system(argv, { text = true }, vim.schedule_wrap(function(res)
+                if res.code ~= 0 then
                     vim.notify("Qt助手: 渲染文档失败: " .. tostring(res.stderr or res.code), vim.log.levels.ERROR)
                     return
                 end
-                local lines = vim.split(res.stdout:gsub("\r", ""), "\n")
-                while #lines > 1 and lines[#lines] == "" do
-                    table.remove(lines)
+                local ok, page = pcall(vim.json.decode, res.stdout)
+                if not ok or type(page) ~= "table" or type(page.text) ~= "string" or not page.text:find("%S") then
+                    vim.notify("Qt助手: 文档没有可读正文 " .. item.name, vim.log.levels.WARN)
+                    return
                 end
-                local buf = vim.api.nvim_create_buf(true, true)
-                vim.api.nvim_buf_set_name(buf, "qt-docs://" .. entry.name)
-                vim.bo[buf].buftype = "nofile"
-                vim.bo[buf].bufhidden = "wipe"
-                vim.bo[buf].swapfile = false
-                vim.bo[buf].modifiable = true
-                vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-                vim.bo[buf].filetype = "markdown"
-                vim.bo[buf].modifiable = false
-
-                local win = vim.api.nvim_get_current_win()
-                if vim.api.nvim_win_get_config(win).relative ~= "" then
-                    -- already in a floating window (e.g. called from the main UI): open a split below
-                    vim.cmd("split")
-                    win = vim.api.nvim_get_current_win()
-                else
-                    -- normal window: vertical split to keep code visible
-                    vim.cmd("vsplit")
-                    win = vim.api.nvim_get_current_win()
-                end
-                vim.api.nvim_win_set_buf(win, buf)
-                local width = vim.api.nvim_win_get_width(win)
-                if width > 120 then
-                    vim.api.nvim_win_set_width(win, math.floor(width / 2))
-                end
-                vim.wo[win].wrap = true
-                vim.wo[win].linebreak = true
-                vim.wo[win].spell = false
-                vim.wo[win].number = false
-                vim.wo[win].relativenumber = false
-                vim.keymap.set("n", "q", "<cmd>close<cr>", { buffer = buf, silent = true, desc = "关闭文档" })
-
-                local sym = extract_anchor_symbol(entry)
-                local target_line = find_symbol_line(lines, sym)
-                if target_line then
-                    pcall(vim.api.nvim_win_set_cursor, win, { target_line, 0 })
-                    pcall(vim.api.nvim_win_call, win, function()
-                        vim.cmd("normal! zz")
-                    end)
-                end
-
-                -- 若装了 outline.nvim: 为文档 buffer 打开标题大纲侧边栏 (markdown provider)
-                vim.schedule(function()
-                    local ok_outline, outline = pcall(require, "outline")
-                    if not ok_outline then
-                        return -- 未安装 outline.nvim, 静默跳过
-                    end
-                    -- outline.nvim 懒加载时 config 可能未初始化; 只在未初始化时补一次默认 setup
-                    local cfg_ok, ocfg = pcall(require, "outline.config")
-                    if cfg_ok and ocfg.o and next(ocfg.o) == nil then
-                        pcall(outline.setup, {})
-                    end
-                    pcall(outline.open_outline, { focus_outline = false })
-                end)
-            end)
-        end)
+                page.lines = vim.split(page.text:gsub("\r", ""):gsub("\n+$", ""), "\n")
+                page.text = nil
+                page.line = type(page.line) == "number" and page.line
+                    or find_symbol_line(page.lines, extract_anchor_symbol(item))
+                cb(page)
+            end))
+        end
+        require("qt-assistant.core.doc_reader").open(entry, load)
     end)
 end
 

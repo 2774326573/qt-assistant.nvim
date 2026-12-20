@@ -1904,6 +1904,80 @@ check('docset renders fragment paths, extracts anchor symbols, and supports onli
     if not ok then error(err) end
 end)
 
+check('QtDocs keeps the exact member, grouped rows and local page URL in the reading window', function()
+    local python = vim.fn.exepath('python')
+    if python == '' then python = vim.fn.exepath('python3') end
+    if python == '' then return end
+    local root_dir = temp_dir('qt-doc-reader') .. '/Qt.docset'
+    write_file(root_dir .. '/Contents/Resources/docSet.dsidx', { '' })
+    local rel = 'doc.qt.io/qt-6/qstring.html'
+    write_file(root_dir .. '/Contents/Resources/Documents/' .. rel, {
+        '<h1>QString</h1><h3 id="type">QString::size_type</h3>',
+        '<a name="//apple_ref/Function/size"></a><h3>qsizetype QString::size()</h3>',
+        '<p>查看 <a href="#type">type</a> and <a href="qchar.html#code">QChar</a></p>',
+        '<table><tr><th colspan="2">Functions</th></tr><tr><td>Events</td><td>exec()</td></tr></table>',
+    })
+    write_file(root_dir .. '/Contents/Resources/Documents/doc.qt.io/qt-6/qchar.html', {
+        '<h1>QChar</h1><h2 id="code">Code point</h2>',
+    })
+    local docs = require('qt-assistant.core.docset')
+    local config = require('qt-assistant.core.config')
+    local saved, open = config.get(), vim.ui.open
+    local original = vim.api.nvim_get_current_win()
+    local url
+    vim.ui.open = function(path) url = path end
+    docs._docset, docs._python = nil, nil
+    config.setup({ docs = { docset_path = root_dir, auto_bootstrap = false, python = python } })
+    local ok, err = pcall(function()
+        docs.open_page({ name = 'QString::size', path = rel .. '#//apple_ref/Function/size' })
+        truthy(vim.wait(5000, function() return vim.api.nvim_buf_get_name(0) == 'qt-docs://QString::size' end))
+        eq(vim.fn.getline('.'), '### qsizetype QString::size()')
+        truthy(vim.wo.wrap and not vim.wo.foldenable and vim.wo.conceallevel == 0)
+        truthy(table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), '\n'):find('exec()', 1, true))
+        vim.api.nvim_feedkeys('gx', 'mx', false)
+        truthy(url and url:match('^file:') and url:find('qstring.html#//apple_ref/Function/size', 1, true))
+        local reader = vim.api.nvim_get_current_win()
+        local function key(k)
+            vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(k, true, false, true), 'mx', false)
+        end
+        key(']l')
+        eq(vim.fn.expand('<cword>'), 'type')
+        key('<CR>')
+        eq(vim.fn.getline('.'), '### QString::size_type')
+        key('gx')
+        truthy(url:find('qstring.html#type', 1, true))
+        key('<C-o>')
+        eq(vim.fn.expand('<cword>'), 'type')
+        key(']l')
+        eq(vim.fn.expand('<cword>'), 'QChar')
+        key('<CR>')
+        truthy(vim.wait(3000, function() return vim.fn.getline('.') == '## Code point' end))
+        eq(vim.api.nvim_get_current_win(), reader)
+        key('<C-o>')
+        eq(vim.fn.expand('<cword>'), 'QChar', 'back should not relaunch the renderer')
+        key('<C-i>')
+        eq(vim.fn.getline('.'), '## Code point', 'forward should reuse the previous page')
+        vim.api.nvim_feedkeys('q', 'mx', false)
+        eq(vim.api.nvim_get_current_win(), original)
+    end)
+    vim.ui.open = open
+    docs._docset, docs._python = nil, nil
+    config.setup(saved)
+    if not ok then error(err) end
+end)
+
+check('QtWidgets reads layout positions and plans insertions', function()
+    dofile(root .. '/tests/widget_layout.lua')
+end)
+
+check('QtWidgets compact overview and main window insertion targets', function()
+    dofile(root .. '/tests/widget_overview.lua')
+end)
+
+check('QtDocs section navigation and image preview lifecycle', function()
+    dofile(root .. '/tests/doc_reader.lua')
+end)
+
 io.stdout:write(string.format('\n%d passed, %d failed\n', passed, #failures))
 io.stdout:flush()
 if #failures > 0 then

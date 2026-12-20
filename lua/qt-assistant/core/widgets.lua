@@ -1,6 +1,6 @@
 -- Qt Assistant - 控件插入向导与控件管理器（对齐 wpf-assistant lua/wpf-assistant/widgets.lua）
 -- 功能：
---   1. 五步插入向导：类型 → 属性 → 父容器/布局 → 信号槽 → 预览确认（:QtInsertWidget / <leader>Qi）；
+--   1. 双栏面板（:QtInsertWidget）和五步向导（:QtInsertWidget!）：类型 → 属性 → 父容器/布局 → 信号槽 → 预览确认；
 --      生成方式二选一：改 .ui 文件，或直接生成 C++ 控件代码（new + addWidget）。
 --   2. 控件管理器：层级树、定位、属性、重命名（同步 ui-> 引用）、移动、复制、删除、检查（:QtWidgets / <leader>QI）。
 --   3. 属性编辑：:QtWidgetProperties / <leader>Qv（.ui 文件）。
@@ -25,6 +25,7 @@ local function read(path)
 end
 
 local function editable(path)
+    if not path then return warn("未找到对应的 .ui 文件") end
     local b = vim.fn.bufadd(path)
     vim.fn.bufload(b)
     if not vim.bo[b].modifiable or vim.bo[b].readonly then
@@ -80,11 +81,6 @@ local function xml_escape(value)
     return (tostring(value):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"))
 end
 
-local function xml_unescape(value)
-    local entities = { amp = "&", lt = "<", gt = ">", quot = '"', apos = "'" }
-    return (value:gsub("&([%a]+);", function(key) return entities[key] end))
-end
-
 local function cpp_escape(value)
     return (tostring(value):gsub('[\"\\%c]', function(c)
         if c == '\n' then return "\\n" end
@@ -107,102 +103,16 @@ end
 
 -- ==================== .ui 树解析 ====================
 
---- 收集 .ui 的 widget/layout 元素树（行号与原文对齐；<item> 包装透明处理）
---- @param xml string
---- @return table[]
+local layout = require("qt-assistant.core.widget_layout")
+local generate = require("qt-assistant.core.widget_insert")
 function M.collect_tree(xml)
-    local clean = (xml or ""):gsub("<!%-%-.-%-%->", function(c) return (c:gsub("[^\n]", " ")) end)
-    local items, stack = {}, {}
-    local line_starts = { 1 }
-    local pos = 1
-    while true do
-        local nl = clean:find("\n", pos, true)
-        if not nl then break end
-        line_starts[#line_starts + 1] = nl + 1
-        pos = nl + 1
+    local tree = layout.ui(xml)
+    for _,item in ipairs(tree) do
+        item.container = not item.spacer and (item.element=="layout" or containers[item.kind] or item.depth==0)
     end
-    local function line_of(offset)
-        local lo, hi = 1, #line_starts
-        while lo < hi do
-            local mid = math.floor((lo + hi + 1) / 2)
-            if line_starts[mid] <= offset then lo = mid else hi = mid - 1 end
-        end
-        return lo
-    end
-
-    local i, len = 1, #clean
-    while i <= len do
-        local lt = clean:find("<", i, true)
-        if not lt then break end
-        local ch = clean:sub(lt + 1, lt + 1)
-        local row = line_of(lt)
-        if ch == "/" then
-            local kind = clean:match("^</%s*([%w_]+)", lt)
-            if kind == "widget" or kind == "layout" then
-                local top = stack[#stack]
-                if top then
-                    items[top].end_line = row
-                    table.remove(stack)
-                end
-            end
-            local gt = clean:find(">", lt + 1, true)
-            i = gt and (gt + 1) or (len + 1)
-        elseif ch == "?" or ch == "!" then
-            local gt = clean:find(">", lt + 1, true)
-            i = gt and (gt + 1) or (len + 1)
-        else
-            local tag = clean:match("^<([%w_]+)", lt)
-            local gt = clean:find(">", lt + 1, true)
-            if tag == "widget" or tag == "layout" then
-                local attrs = clean:match("^<[%w_]+([^>]*)", lt) or ""
-                local class = attrs:match('class%s*=%s*"([^"]*)"')
-                local name = attrs:match('name%s*=%s*"([^"]*)"')
-                local path_parts = {}
-                for _, idx in ipairs(stack) do
-                    local ancestor = items[idx]
-                    path_parts[#path_parts + 1] = ancestor and (ancestor.name or ancestor.kind) or "?"
-                end
-                local display = name or class or tag
-                path_parts[#path_parts + 1] = display
-                items[#items + 1] = {
-                    element = tag,
-                    kind = class or tag,
-                    name = name,
-                    depth = #stack,
-                    path = table.concat(path_parts, " └ "),
-                    start_line = row,
-                    container = tag == "layout" or containers[class] or #stack == 0,
-                }
-                if attrs:match("/%s*$") then
-                    items[#items].self_closing = true
-                    items[#items].end_line = row
-                else
-                    table.insert(stack, #items)
-                end
-            elseif tag == "item" then
-                -- grid/form 的包装元素：透明处理，不进栈
-            elseif tag == "spacer" then
-                -- 占位控件：目录中收录
-                local path_parts = {}
-                for _, idx in ipairs(stack) do
-                    local ancestor = items[idx]
-                    path_parts[#path_parts + 1] = ancestor and (ancestor.name or ancestor.kind) or "?"
-                end
-                items[#items + 1] = {
-                    element = "widget", kind = "QSpacerItem", name = nil, depth = #stack,
-                    path = table.concat(path_parts, " └ ") .. " └ spacer",
-                    start_line = row, end_line = row, container = false, spacer = true,
-                }
-            end
-            i = gt and (gt + 1) or (len + 1)
-        end
-    end
-    -- 兜底：未闭合元素（残缺 .ui）
-    for _, item in ipairs(items) do
-        if not item.end_line then item.end_line = item.start_line end
-    end
-    return items
+    return tree
 end
+M.plan = generate.plan
 
 --- 定位 .ui 中某元素的真实块范围（grid/form 的 <item> 包装也算进去）
 local function block_range(lines, item)
@@ -216,59 +126,16 @@ local function block_range(lines, item)
     return start_line, end_line
 end
 
---- 解析 .ui 某控件块内的属性表 { name = value }（string/bool/number）
-local function parse_properties(lines, start_line, end_line)
-    local props, order = {}, {}
-    for l = start_line, end_line do
-        local name = (lines[l] or ""):match('<property%s+name%s*=%s*"([^"]+)"')
-        if name and not props[name] then
-            local value = (lines[l] or ""):match("<string>(.*)</string>")
-            local width, height
-            for m = l + 1, math.min(end_line, l + 6) do
-                if value then break end
-                local inner = lines[m] or ""
-                value = inner:match("<string>(.*)</string>")
-                    or inner:match("<bool>(%w+)</bool>")
-                    or inner:match("<number>(%-?%d+)</number>")
-                if value then break end
-                width = width or inner:match("<width>(%d+)</width>")
-                height = height or inner:match("<height>(%d+)</height>")
-                if width and height then
-                    value = width .. "x" .. height
-                    break
-                end
-            end
-            props[name] = xml_unescape(value or "")
-            order[#order + 1] = name
-        end
-    end
-    return props, order
+local function property_order(target)
+    local order = vim.tbl_keys(target.props)
+    table.sort(order, function(a,b) return target.prop_ranges[a].first < target.prop_ranges[b].first end)
+    return order
 end
 
---- 展开控件树：管理器列表条目（控件 + 布局 + 属性摘要）
+--- 编辑管理器的 UI 操作只使用 XML 值，防止把 C++ 运行时覆盖写回 .ui。
 function M.catalog(ctx)
-    local tree = {}
-    if ctx.xml and ctx.xml ~= "" then
-        local lines = vim.split(ctx.xml, "\n", { plain = true })
-        for _, item in ipairs(M.collect_tree(ctx.xml)) do
-            item.props = parse_properties(lines, item.start_line, item.end_line or item.start_line)
-            tree[#tree + 1] = item
-        end
-        return tree
-    end
-    -- 无 .ui：退化为 C++ new 控件的平铺列表
-    local ok, connections = pcall(require, "qt-assistant.core.connections")
-    if ok and connections.session then
-        local _, items = connections.session(vim.fs.normalize(api.nvim_buf_get_name(0)))
-        for _, item in ipairs(items or {}) do
-            tree[#tree + 1] = {
-                element = "cpp", kind = item.class, name = item.name, path = item.expr,
-                depth = 0, start_line = item.row, end_line = item.row,
-                container = false, cpp_expr = item.expr,
-            }
-        end
-    end
-    return tree
+    if ctx.xml and ctx.xml ~= "" then return M.collect_tree(ctx.xml) end
+    return layout.scan(ctx)
 end
 
 -- ==================== 代码生成 ====================
@@ -775,13 +642,10 @@ function confirm_and_apply(ctx, state, back)
     end)
 end
 
---- 向导入口：:QtInsertWidget / <leader>Qi
-function M.insert()
+--- 完整向导与动态控件入口：:QtInsertWidget!
+function M.wizard()
     local file = vim.fs.normalize(api.nvim_buf_get_name(0))
-    local ctx, items = require("qt-assistant.core.connections").session(file)
-    if not ctx and file:match("%.ui$") then
-        ctx, items = { ui = file, xml = read(file), source = "" }, {}
-    end
+    local ctx, items = require("qt-assistant.core.connections").session(file,true)
     if not ctx then return end
     if #items == 0 and (ctx.xml or "") == "" then
         return warn("未找到 .ui 或可绑定控件；请先创建界面（<leader>Qu）")
@@ -816,6 +680,82 @@ function M.insert()
     end)
 end
 
+-- The panel also supports toolbars as direct children of QMainWindow.
+local function panel_kinds(ctx)
+    local kinds = vim.list_extend(vim.list_slice(CATALOG,1), LAYOUTS)
+    kinds[#kinds+1] = { kind = "QToolBar", label = "工具栏（主窗口）" }
+    return vim.list_extend(kinds, custom_kinds(ctx))
+end
+
+local function apply(ctx, state, action)
+    local path = state.mode == "ui" and ctx.ui or ctx.cpp
+    local function unchanged()
+        if (ctx.ui and read(ctx.ui) ~= ctx.xml) or (ctx.cpp and read(ctx.cpp) ~= ctx.source) then
+            warn("源文件已改动，请重新运行 :QtInsertWidget")
+            return false
+        end
+        return true
+    end
+    if not unchanged() then return end
+    local plan, err = M.plan(ctx, state)
+    if not plan then return warn(err) end
+    local target = editable(path)
+    if not target or not unchanged() then return end
+    vim.bo[target].buflisted = true
+    api.nvim_buf_set_lines(target, plan.start-1, plan.stop, false, plan.lines)
+    if state.mode=="cpp" and (builtin[state.kind] or state.kind=="QToolBar") then
+        local include="#include <"..state.kind..">"
+        if not ctx.source:find(include,1,true) and not ctx.source:find("#include <QtWidgets>",1,true) then
+            api.nvim_buf_call(target,function()
+                vim.cmd("undojoin")
+                api.nvim_buf_set_lines(target,0,0,false,{include})
+            end)
+            plan.child_start=plan.child_start+1
+        end
+    end
+    if api.nvim_get_current_buf() ~= target then vim.cmd("sbuffer " .. target) end
+    api.nvim_win_set_cursor(0, {plan.child_start,0})
+    vim.cmd("normal! zz")
+    if action == "again" then
+        -- Re-read the updated buffer for the next name and free cell.
+        return M.insert(path, state.parent, {kind=state.kind, text=state.has_text})
+    end
+    info(("已插入 %s · %s，按 u 撤销，保存后生效"):format(state.name, vim.fs.basename(path)))
+    if action == "bind" then
+        local expr = state.mode == "ui" and ("ui->" .. state.name) or state.name
+        if api.nvim_get_current_buf() ~= vim.fn.bufnr(ctx.cpp) then
+            vim.cmd("split " .. vim.fn.fnameescape(ctx.cpp))
+        end
+        require("qt-assistant.core.connections").connect_control(expr)
+    end
+end
+
+function M.insert(file, preferred, kind)
+    file = vim.fs.normalize(file or api.nvim_buf_get_name(0))
+    local ctx = require("qt-assistant.core.connections").session(file,true)
+    if not ctx then return end
+    local tree = layout.scan(ctx)
+    if #tree == 0 then
+        return warn("未找到控件，请先创建界面（<leader>Qu）")
+    end
+    if not preferred then
+        local row = api.nvim_win_get_cursor(0)[1]
+        for _, n in ipairs(tree) do
+            if (file == ctx.ui and n.element ~= "cpp" or file == ctx.cpp and n.element == "cpp")
+                and row >= n.start_line and row <= n.end_line then preferred = n end
+        end
+    end
+    kind = kind or CATALOG[1]
+    local state = {
+        mode = (file == ctx.cpp or ctx.xml == "") and "cpp" or "ui",
+        kind = kind.kind, has_text = kind.text, text = "", width = "", height = "", tooltip = "",
+        preferred = preferred,
+    }
+    require("qt-assistant.core.widget_panel").open(ctx, state, tree, panel_kinds(ctx), function(action)
+        apply(ctx, state, action)
+    end)
+end
+
 -- ==================== 控件管理器 ====================
 
 local managers = {}
@@ -834,7 +774,7 @@ local function render(bufnr)
         row = row + 1
         row_map[row] = index
         local display = item.name and ("#" .. item.name) or (item.cpp_expr or item.kind)
-        local extra = item.props and item.props.text and ('  "' .. item.props.text .. '"') or ""
+        local extra = item.props and item.props.text and ('  "' .. item.props.text:gsub("[\r\n]"," ") .. '"') or ""
         lines[#lines + 1] = ("%s%s%s  (%s:%d)"):format(("  "):rep(item.depth or 0), display, extra, item.kind, item.start_line)
     end
     lines[#lines + 1] = ""
@@ -987,20 +927,10 @@ end
 --- 控件管理器入口：:QtWidgets / <leader>QI
 function M.show(file)
     local ctx = require("qt-assistant.core.connections").session(
-        vim.fs.normalize(file or api.nvim_buf_get_name(0)))
-    if not ctx then
-        local path = file or api.nvim_buf_get_name(0)
-        if not path:match("%.ui$") then return false end
-        ctx = { ui = path, xml = read(path) }
-    end
-    local tree, tree_mode
-    if (ctx.xml or "") ~= "" then
-        tree = M.catalog(ctx)
-        tree_mode = "ui"
-    else
-        tree = M.catalog(ctx)
-        tree_mode = "cpp"
-    end
+        vim.fs.normalize(file or api.nvim_buf_get_name(0)),true)
+    if not ctx then return false end
+    local tree = M.catalog(ctx)
+    local tree_mode = (ctx.xml or "") ~= "" and "ui" or "cpp"
     if #tree == 0 then
         return warn("没有可管理的控件；先用 <leader>Qi 插入或 <leader>Qu 创建界面")
     end
@@ -1019,7 +949,7 @@ function M.show(file)
 
 
     local function refresh()
-        if ctx.ui then ctx.xml = read(ctx.ui) end
+        ctx.xml,ctx.source = read(ctx.ui),read(ctx.cpp)
         managers[bufnr].tree = M.catalog(ctx)
         render(bufnr)
     end
@@ -1039,8 +969,9 @@ function M.show(file)
         end
     end, { buffer = bufnr, desc = "定位控件" })
     vim.keymap.set("n", "a", function()
+        local entry=entry_at_cursor(bufnr)
         vim.cmd("close")
-        M.insert()
+        M.insert(ctx.ui or ctx.cpp,entry)
     end, { buffer = bufnr, desc = "插入控件（向导）" })
     vim.keymap.set("n", "g", function()
         if not ctx.cpp then return warn("动态管理需要配套 C++ 源文件") end
@@ -1200,26 +1131,20 @@ function M.properties(ui_path, item)
     local target = item
     if not target then
         for _, cand in ipairs(tree) do
-            if row >= cand.start_line and row <= (cand.end_line or cand.start_line) and cand.name and (not target or cand.depth >= target.depth) then
+            if row >= cand.start_line and row <= (cand.end_line or cand.start_line) and cand.name then
                 target = cand
+                -- Keep the innermost widget enclosing the cursor.
             end
         end
     end
     if not target or not target.name then
         return warn("光标处没有具名控件")
     end
-    if target.self_closing or target.element ~= "widget" then return warn("请在 Designer 中编辑此项属性") end
-    local s, e = target.start_line, target.end_line
-    local limit = e
-    for _, cand in ipairs(tree) do
-        if cand.start_line > s and cand.start_line < limit and cand.depth > target.depth then
-            limit = cand.start_line - 1
-        end
-    end
-    local props, order = parse_properties(lines, s, limit)
+    if target.element ~= "widget" or target.spacer then return warn("请选择 .ui 控件") end
+    local props, order = target.props, property_order(target)
 
     local COMMON = { "toolTip", "minimumSize", "enabled", "visible" }
-    if text_setters[target.kind] then COMMON[#COMMON + 1] = target.kind == "QGroupBox" and "title" or "text" end
+    if text_setters[target.kind] then table.insert(COMMON,1,target.kind=="QGroupBox" and "title" or "text") end
     local options = {}
     for _, name in ipairs(order) do
         options[#options + 1] = { name = name, label = name .. " = " .. (props[name] or "") .. "（修改）" }
@@ -1239,93 +1164,74 @@ function M.properties(ui_path, item)
                 if value ~= nil then cb(value) end
             end)
         end
-        if sel.name == "minimumSize" then
-            return request_value(props[sel.name], function(value)
-                local w = value:match("^(%d+)") or "0"
-                local h = value:match("x(%d+)$") or w
-                apply_property(buf, lines, s, e, target.name, sel.name, w .. "," .. h, true, limit)
-            end)
-        end
         request_value(props[sel.name], function(value)
-            apply_property(buf, lines, s, e, target.name, sel.name, value, false, limit)
+            if not api.nvim_buf_is_valid(buf) or not vim.deep_equal(api.nvim_buf_get_lines(buf,0,-1,false),lines) then
+                return warn("源文件已改动，请重新打开属性编辑器")
+            end
+            apply_property(buf, lines, target, sel.name, value)
         end)
     end)
 end
 
---- 写回单个属性（新值 / 新增）；is_size 时 value 为 "w,h"
-apply_property = function(buf, lines, start_line, end_line, widget_name, prop, value, is_size, property_end)
-    if not vim.deep_equal(lines, api.nvim_buf_get_lines(buf, 0, -1, false)) then
-        return warn("界面已改动，请重新打开属性编辑器")
+-- Work in byte offsets from the same XML snapshot, including inline tags.
+function apply_property(buf, lines, target, prop, value)
+    local xml=table.concat(lines,"\n")
+    local range=target.prop_ranges[prop]
+    local original=range and xml:sub(range.first,range.last)
+    local tag=original and original:match(">%s*<([%w_]+)")
+    if not tag then
+        tag=prop=="minimumSize" and "size" or (prop=="visible" or prop=="enabled") and "bool" or "string"
     end
     local inner
-    if is_size then
-        local w, h = value:match("^(%d+),%s*(%d+)$")
-        inner = {
-            ' <property name="' .. prop .. '">',
-            '  <size>',
-            '   <width>' .. (w or "0") .. '</width>',
-            '   <height>' .. (h or w or "0") .. '</height>',
-            '  </size>',
-            ' </property>',
-        }
-    elseif prop == "enabled" or prop == "visible" then
-        if value ~= "true" and value ~= "false" then return warn("这里只能写 true 或 false") end
-        inner = {
-            ' <property name="' .. prop .. '">',
-            '  <bool>' .. value .. '</bool>',
-            ' </property>',
-        }
-    elseif prop ~= "text" and prop ~= "toolTip" and prop ~= "title" and tonumber(value) then
-        inner = {
-            ' <property name="' .. prop .. '">',
-            '  <number>' .. value .. '</number>',
-            ' </property>',
-        }
+    if tag=="size" then
+        local w,h=value:gsub("×","x"):match("^(%d+)%s*[xX]%s*(%d+)$")
+        if not w then return warn("请输入宽度和高度，例如 100x32") end
+        inner=("<width>%s</width><height>%s</height>"):format(w,h)
+    elseif tag=="bool" then
+        if value~="true" and value~="false" then return warn("请输入 true 或 false") end
+        inner=value
+    elseif tag=="number" or tag=="double" then
+        if not tonumber(value) then return warn("请输入数字") end
+        inner=value
+    elseif tag=="string" or tag=="cstring" or tag=="enum" or tag=="set" then
+        inner=generate.xml_value(value)
     else
-        inner = {
-            ' <property name="' .. prop .. '">',
-            '  <string>' .. xml_escape(value) .. '</string>',
-            ' </property>',
-        }
+        return warn("请在 .ui 中编辑复合属性 "..prop)
     end
-    -- 找到已有属性行并替换；否则插到 </widget> 前
-    local prop_start, prop_end
-    for l = start_line, property_end or end_line do
-        if (lines[l] or ""):match('<property%s+name%s*=%s*"' .. prop .. '"') then
-            prop_start = l
-            local m = l
-            while m <= end_line do
-                if (lines[m] or ""):match("^%s*</property>%s*$") then
-                    prop_end = m
-                    break
-                end
-                m = m + 1
-            end
-            break
-        end
-    end
-    if prop_start and prop_end then
-        api.nvim_buf_set_lines(buf, prop_start - 1, prop_end, false, inner)
+    local first,last,replacement
+    if range then
+        local _,start=original:find("<"..tag.."[^>]*>")
+        local stop=original:find("</"..tag..">",start+1,true)
+        if not stop then return warn("无法安全定位属性值") end
+        first,last,replacement=range.first+start-1,range.first+stop-2,inner
     else
-        local close_line
-        for l = end_line, start_line, -1 do
-            if (lines[l] or ""):match("^%s*</widget>%s*$") then
-                close_line = l
-                break
-            end
+        local indent=lines[target.start_line]:match("^%s*")
+        first,last=target.open_end,target.open_end
+        replacement=('\n%s <property name="%s"><%s>%s</%s></property>'):format(indent,prop,tag,inner,tag)
+        if target.self_closing then
+            first=xml:sub(1,last):find("/%s*>$")-1
+            replacement=">"..replacement.."\n"..indent.."</"..target.element..">"
         end
-        if not close_line then
-            return warn("无法定位 </widget>")
-        end
-        api.nvim_buf_set_lines(buf, close_line - 1, close_line - 1, false, inner)
     end
-    info(('%s.%s = "%s" 已写入（请检查并保存）'):format(widget_name, prop, value))
+    local function point(offset)
+        for i,line in ipairs(lines) do
+            if offset<=#line then return i-1,offset end
+            offset=offset-#line-1
+        end
+    end
+    local row,col=point(first)
+    local endrow,endcol=point(last)
+    api.nvim_buf_set_text(buf,row,col,endrow,endcol,vim.split(replacement,"\n",{plain=true}))
+    info(('%s.%s = "%s" 已写入（请检查并保存）'):format(target.name, prop, value))
 end
 
 -- 供测试使用
 M.test_build_ui = build_ui_lines
 M.test_build_cpp = build_cpp_lines
-M.test_parse_properties = parse_properties
+function M.test_parse_properties(lines, first, last)
+    local node = layout.ui(table.concat(lines, "\n", first, last))[1]
+    return node.props, property_order(node)
+end
 M.test_catalog = function() return vim.deepcopy(CATALOG), vim.deepcopy(LAYOUTS) end
 
 return M

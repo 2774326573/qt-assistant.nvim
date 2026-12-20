@@ -477,7 +477,7 @@ end
 
 
 -- 解析当前文件的绑定上下文与可绑定控件（pick / connect_control 共用）
-local function build_session(file)
+local function build_session(file, allow_form_only)
     local stem = vim.fn.fnamemodify(file, ":t:r")
     local ext = vim.fn.fnamemodify(file, ":e")
     if not ({cpp=true, cc=true, cxx=true, h=true, hpp=true, ui=true})[ext] then
@@ -485,6 +485,9 @@ local function build_session(file)
         return nil
     end
     local cpp = ({cpp=true, cc=true, cxx=true})[ext] and file or related(file, "src", stem, {"cpp","cc","cxx"})
+    if not cpp and allow_form_only and ext == "ui" then
+        return { ui=file, xml=read(file), source="", header="" }, {}
+    end
     if not cpp then warn("未找到同名源文件，请打开对应 .cpp") return nil end
     local source = read(cpp)
     local form = source:match('#%s*include%s*[<"]ui_([%w_%-]+)%.h') or stem

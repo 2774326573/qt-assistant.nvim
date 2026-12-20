@@ -63,168 +63,134 @@ local function get_class_type_info(class_type)
     return class_info[class_type] or {}
 end
 
--- 显示主界面
+-- Close the menu first so commands see the original file, cursor and project.
 function M.show_main_interface()
-    local menu_items = {
-        "Qt Assistant - Main Interface",
-        "=" .. string.rep("=", 50),
-        "",
-        "Project Management:",
-        "  p - New Project (Interactive)",
-        "  P - Quick Project (C++17 Widget App)",
-        "  o - Open Project",
-        "",
-        "Build & Run:",
-        "  b - Build Project",
-        "  r - Run Project",
-        "  q - Quick Build & Run",
-        "",
-        "C++ Standard Builds:",
-        "  1 - Build with C++11",
-        "  4 - Build with C++14",
-        "  7 - Build with C++17",
-        "  2 - Build with C++20",
-        "",
-        "UI & Classes:",
-        "  d - Open Qt Designer",
-        "  u - Create New UI File",
-        "  k - Bind Signal to Slot",
-        "  c - Create Qt Class",
-        "",
-        "Configuration:",
-        "  s - Show Current Config",
-        "  t - Select C++ Standard",
-        "  R - Reconfigure Project",
-        "",
-        "Other:",
-        "  h - Help",
-        "  ESC - Close",
-        "",
-    }
-    
-    -- 创建浮动窗口
-    local buf = vim.api.nvim_create_buf(false, true)
-    vim.api.nvim_buf_set_lines(buf, 0, -1, false, menu_items)
-    
-    local width = 60
-    local height = #menu_items + 2
-    local win_config = {
-        relative = 'editor',
-        width = width,
-        height = height,
-        col = (vim.o.columns - width) / 2,
-        row = (vim.o.lines - height) / 2,
-        style = 'minimal',
-        border = 'rounded',
-        title = " Qt Assistant ",
-        title_pos = "center"
-    }
-    
-    local win = vim.api.nvim_open_win(buf, true, win_config)
-    
-    -- 设置窗口选项
-    vim.api.nvim_win_set_option(win, "number", false)
-    vim.api.nvim_win_set_option(win, "relativenumber", false)
-    vim.api.nvim_buf_set_option(buf, "modifiable", false)
-    
-    -- 设置键位映射
-    local keymaps = {
-        -- 关闭窗口
-        ['<Esc>'] = function() vim.api.nvim_win_close(win, true) end,
-        
-        -- 项目管理
-        ['k'] = function()
-            vim.api.nvim_win_close(win, true)
-            vim.cmd('QtConnect')
-        end,
-        ['p'] = function()
-            vim.api.nvim_win_close(win, true)
-            require('qt-assistant.core.project_manager').new_project_interactive()
-        end,
-        ['P'] = function()
-            vim.api.nvim_win_close(win, true)
-            require('qt-assistant').new_project_quick()
-        end,
-        ['o'] = function()
-            vim.api.nvim_win_close(win, true)
-            vim.cmd('QtOpenProject')
-        end,
-        
-        -- 构建运行
-        ['b'] = function()
-            vim.api.nvim_win_close(win, true)
-            vim.cmd('QtBuild')
-        end,
-        ['r'] = function()
-            vim.api.nvim_win_close(win, true)
-            vim.cmd('QtRun')
-        end,
-        ['q'] = function()
-            vim.api.nvim_win_close(win, true)
-            require('qt-assistant').quick_build_and_run()
-        end,
-        
-        -- C++标准构建
-        ['1'] = function()
-            vim.api.nvim_win_close(win, true)
-            require('qt-assistant').build_with_std('11')
-        end,
-        ['4'] = function()
-            vim.api.nvim_win_close(win, true)
-            require('qt-assistant').build_with_std('14')
-        end,
-        ['7'] = function()
-            vim.api.nvim_win_close(win, true)
-            require('qt-assistant').build_with_std('17')
-        end,
-        ['2'] = function()
-            vim.api.nvim_win_close(win, true)
-            require('qt-assistant').build_with_std('20')
-        end,
-        
-        -- UI和类
-        ['d'] = function()
-            vim.api.nvim_win_close(win, true)
-            vim.cmd('QtDesigner')
-        end,
-        ['u'] = function()
-            vim.api.nvim_win_close(win, true)
-            require('qt-assistant').create_new_ui_interactive()
-        end,
-        ['c'] = function()
-            vim.api.nvim_win_close(win, true)
-            vim.cmd('QtCreateClass')
-        end,
-        
-        -- 配置
-        ['s'] = function()
-            vim.api.nvim_win_close(win, true)
-            require('qt-assistant').show_current_config()
-        end,
-        ['t'] = function()
-            vim.api.nvim_win_close(win, true)
-            require('qt-assistant').select_cxx_standard()
-        end,
-        ['R'] = function()
-            vim.api.nvim_win_close(win, true)
-            require('qt-assistant').reconfigure_project()
-        end,
-        
-        -- 帮助
-        ['h'] = function()
-            vim.api.nvim_win_close(win, true)
-            require('qt-assistant').show_help()
-        end,
-    }
-    
-    -- 应用键位映射
-    for key, fn in pairs(keymaps) do
-        vim.api.nvim_buf_set_keymap(buf, 'n', key, '', {
-            noremap = true,
-            silent = true,
-            callback = fn
-        })
+    local api = vim.api
+    local qt = require("qt-assistant")
+    local file = api.nvim_buf_get_name(0)
+    local function standard(version)
+        return function() qt.build_with_std(version) end
     end
+    local columns = {
+        {
+            { "i", "添加控件", qt.insert_widget },
+            { "I", "管理控件", qt.show_widgets },
+            { "v", "编辑 .ui 属性", qt.widget_properties },
+            { "d", "打开 Designer", function() qt.open_designer(file:match("%.ui$") and file or nil) end },
+            { "u", "新建 .ui", qt.create_new_ui_interactive },
+            { "c", "新建 Qt 类", qt.create_class_interactive },
+            { "k", "绑定信号槽", "QtConnect" },
+            { "S", "事件管理器", qt.show_events },
+            { "j", "跳转到槽", qt.jump_to_slot },
+            { "J", "定位控件", qt.locate_control },
+            { "H", "查阅 Qt 文档", "QtDocs" },
+            { "s", "查看配置", qt.show_current_config },
+            { "R", "重新配置项目", qt.reconfigure_project },
+            { "h", "快捷键帮助", qt.show_help },
+            { "w", "动态控件与向导", "QtInsertWidget!" },
+        },
+        {
+            { "A", "构建并运行", qt.quick_build_and_run },
+            { "b", "构建项目", "QtBuild" },
+            { "r", "运行项目", "QtRun" },
+            { "x", "停止运行", "QtStop" },
+            { "l", "查看输出", "QtOutput" },
+            { "m", "切换构建模式", "QtSelectBuildMode" },
+            { "o", "打开项目", "QtOpenProject" },
+            { "p", "新建项目", "QtNewProject" },
+            { "P", "快速创建项目", qt.new_project_quick },
+            { "t", "选择 C++ 标准", qt.select_cxx_standard },
+            { "1", "按 C++11 构建", standard("11") },
+            { "4", "按 C++14 构建", standard("14") },
+            { "7", "按 C++17 构建", standard("17") },
+            { "2", "按 C++20 构建", standard("20") },
+            { "M", "检查元类型", "QtCheckMetaTypes" },
+        },
+    }
+    local width = math.max(12, math.min(60, vim.o.columns-4))
+    local count = width >= 44 and 2 or 1
+    local size = math.floor(width/count)
+    local rows,keys = {},{}
+    for col,items in ipairs(columns) do
+        for i,item in ipairs(items) do
+            local row = count==2 and i or (col-1)*#columns[1]+i
+            rows[row]=rows[row] or {}
+            rows[row][count==2 and col or 1]=item
+            keys[item[1]]=item
+        end
+    end
+    local buf = api.nvim_create_buf(false,true)
+    vim.bo[buf].bufhidden="wipe"
+    vim.bo[buf].filetype="qt_assistant_menu"
+    vim.b[buf].snacks_scroll=false
+    local lines={}
+    for i,row in ipairs(rows) do
+        local line=""
+        for _,item in ipairs(row) do
+            local label="  "..item[1].."   "..item[2]
+            item.first=#line
+            line=line..label..string.rep(" ",math.max(0,size-vim.fn.strdisplaywidth(label)))
+            item.last=#line
+        end
+        lines[i]=line
+    end
+    api.nvim_buf_set_lines(buf,0,-1,false,lines)
+    vim.bo[buf].modifiable=false
+    local height=math.min(#rows,math.max(1,vim.o.lines-5))
+    local name=vim.fs.basename(file)
+    local title=" Qt 助手 "
+    if name~="" and vim.fn.strdisplaywidth(name)+16<=width then title=title.."· "..name.." " end
+    local win=api.nvim_open_win(buf,true,{
+        relative="editor",style="minimal",border="rounded",
+        width=width,height=height,col=math.max(0,math.floor((vim.o.columns-width-2)/2)),
+        row=math.max(0,math.floor((vim.o.lines-height-3)/2)),
+        title=title,title_pos="center",footer=" 方向键选择  ↵ 执行  q 关闭 ",
+    })
+    vim.wo[win].wrap=false
+    vim.wo[win].scrolloff=0
+    local ns=api.nvim_create_namespace("qt-assistant-menu")
+    local row,col=1,1
+    local function highlight()
+        api.nvim_buf_clear_namespace(buf,ns,0,-1)
+        for y,items in ipairs(rows) do
+            for x,item in ipairs(items) do
+                local active=y==row and x==col
+                api.nvim_buf_set_extmark(buf,ns,y-1,item.first,{
+                    end_col=active and item.last or item.first+3,
+                    hl_group=active and "PmenuSel" or "Directory",
+                })
+            end
+        end
+        api.nvim_win_set_cursor(win,{row,rows[row][col].first+1})
+    end
+    local function close()
+        if api.nvim_win_is_valid(win) then api.nvim_win_close(win,true) end
+    end
+    local function run(item)
+        close()
+        if type(item[3])=="string" then vim.cmd(item[3]) else item[3]() end
+    end
+    local function map(key,fn)
+        vim.keymap.set("n",key,fn,{buffer=buf,silent=true,nowait=true})
+    end
+    for key,item in pairs(keys) do map(key,function() run(item) end) end
+    map("<Up>",function() row=(row-2)%#rows+1;highlight() end)
+    map("<Down>",function() row=row%#rows+1;highlight() end)
+    local function swap() col=col%count+1;highlight() end
+    map("<Left>",swap)
+    map("<Right>",swap)
+    map("<Tab>",swap)
+    map("<CR>",function() run(rows[row][col]) end)
+    map("<LeftMouse>",function()
+        local mouse=vim.fn.getmousepos()
+        if mouse.winid~=win or not rows[mouse.line] then return end
+        local x=mouse.screencol-api.nvim_win_get_position(win)[2]-1
+        local item=rows[mouse.line][math.floor((x-1)/size)+1]
+        if item then run(item) end
+    end)
+    map("q",close)
+    map("<Esc>",close)
+    highlight()
 end
 
 -- 浮动窗口配置

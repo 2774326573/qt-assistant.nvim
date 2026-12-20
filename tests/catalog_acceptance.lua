@@ -56,7 +56,7 @@ for _,entry in ipairs(a) do
         local path=dir..'/'..m..'/'..target..(mode=='ui' and '.ui' or '.cpp')
         put(path,mode=='ui' and root or cpp)
         vim.cmd.edit(vim.fn.fnameescape(path))
-        vim.cmd.QtInsertWidget()
+        vim.cmd.QtInsertWidget({bang=true})
         assert(vim.bo.modified,'command left the file unchanged: '..path)
         vim.cmd.write()
         local output=read(path)

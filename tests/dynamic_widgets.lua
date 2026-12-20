@@ -122,7 +122,7 @@ vim.ui.input = function(_, cb)
     cb("lazyLabel")
 end
 local function preview()
-    require("qt-assistant.core.widgets").insert()
+    require("qt-assistant.core.widgets").wizard()
     assert(vim.wait(1500, function()
         return vim.bo.filetype == "diff"
     end))
