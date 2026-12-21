@@ -122,7 +122,7 @@ put(manager,{
 put(panel_cpp, {'void Manager::setup() {','    ui->setupUi(this);','    ui->originalButton->show();','}'})
 vim.cmd.edit(fn.fnameescape(manager))
 local form_buf=api.nvim_get_current_buf()
-vim.cmd.QtWidgets()
+vim.cmd.QtWidgetTree()
 local manager_buf=api.nvim_get_current_buf()
 assert(manager_buf~=form_buf)
 local function action(key,name)

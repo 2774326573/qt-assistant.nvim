@@ -189,8 +189,11 @@ local function diagram(tree, parent, state, focus, width, maxrows, icon, live)
             local n = occupant and occupant.node
             local label = "·"
             if n then
-                local props = occupant.selected and live or n.props or n
+                local props = occupant.selected and live or n.preview_props or n.props or n
                 local text = props.text or props.title or props.windowTitle or props.plainText
+                if n.element == "cpp" and not (occupant.selected and live) then
+                    text = Structure.content(n)
+                end
                 if not text or text == "" then
                     text = props.placeholderText
                 end
@@ -213,7 +216,7 @@ local function diagram(tree, parent, state, focus, width, maxrows, icon, live)
                         glyph = "◌"
                     end
                 end
-                label = prefix .. glyph .. " " .. ((text and text:find("%S")) and text or n.name or n.kind)
+                label = prefix .. glyph .. " " .. ((text and text:find("%S")) and text or n.display_name or n.name or n.kind)
             end
             local cap = grid and (" " .. col .. (last > col and "-" .. last or "") .. " ") or ""
             a = a .. "╭" .. cap .. string.rep("─", math.max(0, size - #cap)) .. "╮"
@@ -284,6 +287,10 @@ function M.open(ctx, state, tree, kinds, continue)
     local function warn(text)
         vim.notify("QtWidgets: " .. text, vim.log.levels.WARN)
     end
+    local instances = require("qt-assistant.core.widget_instances")
+    if not state.inspect then tree = instances.expand(tree) end
+    local simulation = require("qt-assistant.core.widget_simulation")
+    if not state.inspect then simulation.bind(tree, ctx) end
     local outline = Structure.new(tree)
     local choices, targets, other = {}, {}
     local function configure(mode, entry, fallback)
@@ -358,11 +365,13 @@ function M.open(ctx, state, tree, kinds, continue)
     end
     local function geometry()
         local w, h = vim.o.columns, vim.o.lines
-        local left = editor and math.min(65, math.floor(w * 0.45)) or math.min(42, math.floor(w * 0.36))
-        local height = math.max(5, math.min(36, h - 6))
+        -- Reserve the border columns before sharing space between the two panes.
+        local available = w - 6
+        local left = math.floor(available * (preview and 0.36 or 0.44))
+        local height = math.max(5, h - 5)
         local narrow = w < (editor and 68 or 74)
         for i = 1, 2 do
-            local width = narrow and math.max(12, w - 4) or (i == 1 and left or w - left - 6)
+            local width = narrow and math.max(12, w - 4) or (i == 1 and left or available - left)
             local title = i == 1 and " 控件属性 " or (preview and " 代码预览 · v 返回 " or " 布局预览 ")
             local active = editor and (editor.browsing and 2 or 1) or (preview and 2 or side)
             if editor and i == 1 then
@@ -474,7 +483,7 @@ function M.open(ctx, state, tree, kinds, continue)
         local maxrows = math.max(1, math.floor((height - header_height - 4) / (cell_height + 2)))
         compact = manual
         if compact == nil then
-            compact = #tree > height - header_height - 1 - cell_height * maxrows
+            compact = state.mode ~= "cpp" and #tree > height - header_height - 1 - cell_height * maxrows
         end
         if compact and focus and not outline.groups[focus] and focus.parent then
             expanded[focus.parent] = true
@@ -496,7 +505,7 @@ function M.open(ctx, state, tree, kinds, continue)
         if not editor and focus then
             left = {
                 " ● " .. focus.kind .. (outline.roles[focus] and " · " .. outline.roles[focus] or ""),
-                "   " .. (focus.name or "—"),
+                "   " .. (focus.display_name or focus.name or "—"),
                 "   " .. vim.fs.basename(focus.element == "cpp" and ctx.cpp or ctx.ui) .. ":" .. focus.start_line,
             }
             if focus.dynamic then
@@ -510,11 +519,12 @@ function M.open(ctx, state, tree, kinds, continue)
                 )
             end
             left[#left + 1] = ""
-            for _, k in ipairs(vim.fn.sort(vim.tbl_keys(focus.props))) do
+            local shown = focus.preview_props or focus.props
+            for _, k in ipairs(vim.fn.sort(vim.tbl_keys(shown))) do
                 local from = focus.prop_lines and focus.prop_lines[k]
-                left[#left + 1] = " " .. k .. " = " .. focus.props[k] .. (from and ("  · cpp:" .. from) or "")
+                left[#left + 1] = " " .. k .. " = " .. shown[k] .. (from and ("  · cpp:" .. from) or "")
             end
-            if not next(focus.props) then
+            if not next(shown) then
                 left[#left + 1] = " 未显式设置属性"
             end
             left[#left + 1] = ""
@@ -525,7 +535,7 @@ function M.open(ctx, state, tree, kinds, continue)
             if outline.leaf[focus] then
                 left[#left + 1] = " 空格 展开/收起直属控件"
             end
-            left[#left + 1] = " e 编辑属性 · Tab 返回草稿"
+            left[#left + 1] = focus.instance and " e 预览属性 t 文本 V 模拟 R 还原" or " e 编辑属性 · Tab 返回草稿"
         elseif not editor then
             active = fields(state)
             cursor = math.max(1, math.min(cursor, #active))
@@ -563,7 +573,7 @@ function M.open(ctx, state, tree, kinds, continue)
             end
             return text
         end
-        local live = editor and editor.live
+        local live = editor and editor.live or (focus and focus.preview_props)
         local chart, position, dynamic, cell_at, range = diagram(tree, parent, state, focus, width, maxrows, icon, live)
         hit, tree_rows = cell_at, {}
         -- Keep the active parent visible when the full breadcrumb is too wide.
@@ -657,7 +667,7 @@ function M.open(ctx, state, tree, kinds, continue)
             local glyph = icon(it, row, #prefix, i == current)
             local count = compact and outline.leaf[it]
             local suffix = count and ("  " .. (expanded[it] and "▾ " or "▸ ") .. count) or ""
-            right[row] = prefix .. glyph .. " " .. (it.name or it.kind) .. suffix
+            right[row] = prefix .. glyph .. " " .. outline:label(it) .. suffix
         end
         if left then
             paint(1, left, focus and 1 + inspect_offset or cursor + 2)
@@ -824,6 +834,7 @@ function M.open(ctx, state, tree, kinds, continue)
         local props = require("qt-assistant.core.property_editor")
         if side == 2 then
             local n = tree[selected]
+            if n.instance then return simulation.inspect(n, draw) end
             if n.element == "action" or n.spacer then
                 return warn("请选择控件或布局")
             end
@@ -850,6 +861,7 @@ function M.open(ctx, state, tree, kinds, continue)
             return warn("请先应用或撤回当前属性改动")
         end
         local node = tree[index]
+        if node and node.instance then return warn("请退出属性编辑后查看循环实例") end
         if not node or node.spacer or node.element == "action" then
             return
         end
@@ -859,6 +871,7 @@ function M.open(ctx, state, tree, kinds, continue)
     local function edit()
         if side == 2 then
             local node = tree[selected]
+            if node.instance then return simulation.inspect(node, draw) end
             if not outline.roles[node] then
                 node = node.parent
             end
@@ -1095,6 +1108,9 @@ function M.open(ctx, state, tree, kinds, continue)
                 adjust(1)
             end)
         else
+            for _, action in ipairs({"t", "V", "R"}) do
+                map(action, function() simulation.action(tree[selected],action,draw) end)
+            end
             map("<Space>", function()
                 local n = tree[selected]
                 if not outline.groups[n] then

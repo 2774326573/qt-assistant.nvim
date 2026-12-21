@@ -91,25 +91,12 @@ function M.setup_keymaps()
 	map("n", prefix .. "o", function() M.open_project_interactive() end, { desc = "Open Qt Project" })
 	
 	-- UI Designer (rapid UI development)
-	map("n", prefix .. "d", function()
-		local current_file = vim.fn.expand('%:p')
-		if current_file:match('%.ui$') then
-			M.open_designer(current_file)
-		else
-			M.open_designer()
-		end
-	end, { desc = "Qt Designer" })
+	map("n", prefix .. "d", function() M.open_designer() end, { desc = "Qt Designer" })
 	map("n", prefix .. "s", function() require("qt-assistant.core.connections").pick() end, { desc = "Qt 信号槽绑定" })
 	map("n", prefix .. "u", function() M.create_new_ui_interactive() end, { desc = "New UI File" })
-	map("n", prefix .. "e", function() 
-		local current_file = vim.fn.expand('%:p')
-		if current_file:match("%.ui$") then
-			M.open_designer(current_file)
-		else
-			local designer = require("qt-assistant.core.designer")
-			designer.select_ui_file_to_open()
-		end
-	end, { desc = "Edit Current/Select UI" })
+	map("n", prefix .. "e", function()
+		require("qt-assistant.core.designer").select_ui_file_to_open()
+	end, { desc = "Select UI File" })
 	
 	-- Class creation (smart class generation)
 	map("n", prefix .. "c", function() M.create_class_interactive() end, { desc = "Create Qt Class" })
@@ -796,7 +783,7 @@ local qt_help_default_descriptions = {
     ['New Qt Project (Interactive)'] = true, ['New Qt Project (Quick C++17)'] = true,
     ['Open Qt Project'] = true, ['Qt Designer'] = true,
     ['Qt 信号槽绑定'] = true,
-    ['New UI File'] = true, ['Edit Current/Select UI'] = true,
+    ['New UI File'] = true, ['Select UI File'] = true,
     ['Create Qt Class'] = true, ['Create Class from Current UI'] = true,
     ['Qt 运行输出'] = true,
     ['Build Project'] = true, ['Run Project'] = true,

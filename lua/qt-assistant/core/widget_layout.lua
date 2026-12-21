@@ -164,7 +164,8 @@ end
 
 -- Mask comments and strings before splitting statements so quoted examples
 -- and semicolons in text never become controls or layout operations.
-local function statements(source, emit)
+local analysis = require("qt-assistant.core.widget_analysis")
+local function mask(source)
     local literals, output, pos = {}, {}, 1
     while pos <= #source do
         local at = source:find("[\"'/]", pos)
@@ -193,18 +194,26 @@ local function statements(source, emit)
         output[#output + 1] = replacement .. string.rep("\n", n)
         pos = last + 1
     end
+    return table.concat(output), literals
+end
+
+local function statements(ctx, emit)
+    local masked, literals = mask(ctx.source)
+    local db = analysis.project(ctx, masked, literals, mask)
+    local annotate = analysis.loops(masked, literals)
     local line = 1
-    for stmt, sep in table.concat(output):gmatch("([^;{}]*)([;{}])") do
+    for stmt, sep, pos in masked:gmatch("([^;{}]*)([;{}])()") do
         local _, n = stmt:gsub("\n", "")
         line = line + n
         if sep == ";" then
-            emit(vim.trim(stmt:gsub("%s+", " ")), line, literals)
+            emit(vim.trim(stmt:gsub("%s+", " ")), line, literals, db, annotate, pos - 1)
         end
     end
 end
 
-local function parse_cpp(tree, source)
+local function parse_cpp(tree, ctx)
     local names, setup, prefix = {}, nil, nil
+    local indexed = {}
     local sequence = 0
     for _, n in ipairs(tree) do
         if n.row and n.parent then
@@ -238,14 +247,16 @@ local function parse_cpp(tree, source)
         end
         sequence = sequence + 1
         child.parent, child.placement = parent, sequence
+        child.insert_index, child.dynamic_index = nil, nil
         child.row, child.column = tonumber(row), tonumber(col)
+        if child.dimensions then child.row_expr, child.col_expr = row, col end
         child.rowspan, child.colspan = tonumber(rs) or 1, tonumber(cs) or 1
         child.dynamic = M.grid(parent) and (not child.row or not child.column)
         if child.row then
             parent.next_row = math.max(parent.next_row or 0, child.row + child.rowspan)
         end
     end
-    statements(source, function(stmt, ln, strings)
+    statements(ctx, function(stmt, ln, strings, db, annotate, pos)
         stmt = stmt:gsub("%s*%->%s*", "->"):gsub("%s*%.%s*", ".")
         local function literal(s)
             local num = s:match("@(%d+)@")
@@ -264,11 +275,26 @@ local function parse_cpp(tree, source)
                 end
             end
         end
-        local name, kind, args = stmt:match("([%w_]+)%s*=%s*new%s+([%w_]+)%s*(.*)$")
-        if name and (kind:match("^Q") or kind:match("Widget$") or kind:match("Button$")) then
+        local name, kind, args = stmt:match("([%w_]+)%s*=%s*new%s+([%w_:]+)%s*(.*)$")
+        local fact, call
+        if not name then
+            name, call, args = stmt:match("([%w_]+)%s*=%s*([%w_:%.%->]+)%s*(%b())$")
+            fact = call and analysis.factory(db, call)
+            kind = fact and fact.kind
+        end
+        kind = kind and kind:match("([%w_]+)$")
+        local base = analysis.base(db, kind)
+        if name and base then
             local node = add(tree, {
                 element = "cpp",
                 kind = kind,
+                base_kind = base,
+                paint = db.painters[kind],
+                project_root = db.painters[kind] and db.root,
+                initial_dark = db.painters[kind] and (args:match("^%(%s*true%f[^%w_]") and "true" or "false"),
+                factory = fact and call,
+                origin = fact and fact.path,
+                origin_line = fact and fact.line,
                 name = name,
                 cpp_expr = name,
                 start_line = ln,
@@ -278,9 +304,51 @@ local function parse_cpp(tree, source)
             names[name] = node
             local params = args:match("^%((.*)%)$") or ""
             node.parent = find(params:match("([^,]+)$") or "")
-            if params:match("^%s*[%w_:]*%s*%(?%s*@%d+@") then
-                node.props[kind == "QGroupBox" and "title" or "text"] = literal(params)
+            local parts = vim.split(params, "%s*,%s*")
+            local arg = fact and (parts[fact.slot] or "") or parts[1] or ""
+            local text = fact and fact.text
+            if not text and arg:match("^%s*[%w_:]*%s*%(?%s*@%d+@") then text = literal(arg) end
+            if text then
+                node.initial_text = text
+                node.props[base == "QGroupBox" and "title" or "text"] = text
             end
+            annotate(pos, node, arg)
+            if base == "QLabel" and not text and not node.labels and params:find(",") then
+                node.dynamic_text = true
+                if arg ~= "" then node.bindings = { text = arg } end
+            end
+            return
+        end
+        -- Indexed aliases share a declaration. Never edit one instance as a separate setter.
+        local array, item = stmt:match("^([%w_]+)%s*%[%s*[%w_]+%s*%]%s*=%s*([%w_]+)$")
+        if array and names[item] then
+            indexed[array] = names[item]
+            return
+        end
+        local receiver, offset, setter, value = stmt:match("^([%w_]+)%s*%[([%w_]+)%]%->set(%u[%w_]*)%s*%((.*)%)$")
+        if receiver and indexed[receiver] then
+            local target = indexed[receiver]
+            local key = setter:sub(1,1):lower() .. setter:sub(2)
+            target.indexed_props = target.indexed_props or {}
+            local slot = tonumber(offset) or "*"
+            local overrides = target.indexed_props[slot] or {}
+            target.indexed_props[slot] = overrides
+            local plain = value:match("^@%d+@$") or value:match("^QStringLiteral%(@%d+@%)$")
+            local decoded = value:gsub("@(%d+)@", function(id)
+                return string.format("%q", strings[tonumber(id)])
+            end)
+            overrides[key] = {
+                value = plain and literal(value) or decoded,
+                line = ln, variable = slot == "*" and offset or nil,
+                dynamic = not plain and not tonumber(value) and value ~= "true" and value ~= "false",
+            }
+            if key == "text" then target.dynamic_text = true end
+            return
+        end
+        local alias, ref = stmt:match("^([%w_]+)%s*=%s*([%w_]+)$")
+        if alias and names[ref] and not names[alias] then
+            names[alias] = names[ref]
+            names[ref].alias = names[ref].alias or alias
             return
         end
         local bar, title = stmt:match("([%w_]+)%s*=%s*addToolBar%s*%((.*)%)$")
@@ -337,6 +405,16 @@ local function parse_cpp(tree, source)
         elseif method == "addAction" and parent.kind == "QToolBar" then
             place(parent, find(a))
             parent.insert_line = ln
+        elseif method == "insertWidget" or method == "insertLayout" then
+            -- Ignore commas inside index expressions such as qMax(0, count() - 1).
+            local flat = params:gsub("%b()", "()")
+            local pos, target = flat:match("^%s*([^,]+),%s*([^,]+)")
+            local child = target and find(target)
+            if child and child ~= parent then
+                place(parent, child)
+                child.insert_index = tonumber(pos)
+                child.dynamic_index = not child.insert_index
+            end
         elseif method == "addWidget" or method == "addLayout" then
             parent.insert_line = ln
             if parent.kind == "QGridLayout" then
@@ -375,6 +453,20 @@ local function parse_cpp(tree, source)
             elseif key == "geometry" and d then
                 v = a .. "," .. b .. " " .. c .. "x" .. d
             end
+            if key == "text" then
+                parent.dynamic_text = not params:find("@%d+@")
+                if parent.repetitions then annotate(pos, parent, params) end
+            end
+            if params:match("^[%a_][%w_%.%[%]%->]*$") and params ~= "true" and params ~= "false" then
+                parent.bindings = parent.bindings or {}
+                parent.bindings[key] = params
+            elseif parent.bindings then
+                parent.bindings[key] = nil
+            end
+            if parent.dimensions then
+                parent.loop_props = parent.loop_props or {}
+                parent.loop_props[key] = params
+            end
             parent.props[key] = v
             parent.prop_lines = parent.prop_lines or {}
             if parent.prop_lines[key] then
@@ -394,7 +486,7 @@ function M.scan(ctx)
     if not ctx.source or ctx.source == "" then
         return tree
     end
-    parse_cpp(tree, ctx.source)
+    parse_cpp(tree, ctx)
     -- C++ declaration order can differ from the final addWidget order.
     local children, ordered, visited = {}, {}, {}
     for i, n in ipairs(tree) do
@@ -415,7 +507,16 @@ function M.scan(ctx)
             table.sort(children[n], function(a, b)
                 return a.order < b.order
             end)
+            local ordered_children = {}
             for _, child in ipairs(children[n]) do
+                local pos = child.insert_index
+                if pos and pos >= 0 and pos < #ordered_children then
+                    table.insert(ordered_children, pos + 1, child)
+                else
+                    table.insert(ordered_children, child)
+                end
+            end
+            for _, child in ipairs(ordered_children) do
                 walk(child)
             end
         end

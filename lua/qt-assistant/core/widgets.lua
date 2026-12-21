@@ -755,6 +755,7 @@ end
 -- ==================== 控件管理器 ====================
 
 local managers = {}
+local simulation = require("qt-assistant.core.widget_simulation")
 
 local function render(bufnr)
     local state = managers[bufnr]
@@ -766,15 +767,17 @@ local function render(bufnr)
     }
     local row_map = {}
     local row = #lines
-    for index, item in ipairs(state.tree) do
+    state.preview = require("qt-assistant.core.widget_instances").expand(state.tree)
+    simulation.bind(state.preview, state.ctx)
+    local outline = require("qt-assistant.core.widget_structure").new(state.preview)
+    for index, item in ipairs(state.preview) do
         row = row + 1
         row_map[row] = index
-        local display = item.name and ("#" .. item.name) or (item.cpp_expr or item.kind)
-        local extra = item.props and item.props.text and ('  "' .. item.props.text:gsub("[\r\n]"," ") .. '"') or ""
-        lines[#lines + 1] = ("%s%s%s  (%s:%d)"):format(("  "):rep(item.depth or 0), display, extra, item.kind, item.start_line)
+        local display = (item.name and "#" or "") .. outline:label(item)
+        lines[#lines + 1] = ("%s%s  (%s:%d)"):format(("  "):rep(item.depth or 0), display, item.kind, item.start_line)
     end
     lines[#lines + 1] = ""
-    lines[#lines + 1] = "Enter 定位   a 添加   g 动态管理   e 属性   r 重命名   m 移动   c 复制   d 删除   b 绑定   k 检查   q 关闭"
+    lines[#lines + 1] = "Enter 定位   a 添加   g 动态管理   e 属性   t 实例文本   V 模拟   R 还原预览   r 重命名   m 移动   c 复制   d 删除   b 绑定   k 检查   q 关闭"
     api.nvim_buf_set_lines(bufnr, 0, -1, false, lines)
     vim.bo[bufnr].modified = false
     state.row_map = row_map
@@ -785,7 +788,7 @@ local function entry_at_cursor(bufnr)
     if not state then return nil end
     local row = api.nvim_win_get_cursor(0)[1]
     local index = state.row_map and state.row_map[row]
-    return index and state.tree[index] or nil
+    return index and state.preview[index] or nil
 end
 
 --- 判断管理器条目是否来自 C++ 平铺模式
@@ -922,6 +925,10 @@ end
 
 --- 控件管理器入口：:QtWidgets / <leader>QI
 function M.show(file)
+    return require("qt-assistant.core.widget_window").open(file)
+end
+
+function M.show_tree(file)
     local ctx = require("qt-assistant.core.connections").session(
         vim.fs.normalize(file or api.nvim_buf_get_name(0)),true)
     if not ctx then return false end
@@ -966,20 +973,31 @@ function M.show(file)
     end, { buffer = bufnr, desc = "定位控件" })
     vim.keymap.set("n", "a", function()
         local entry=entry_at_cursor(bufnr)
+        if entry and entry.instance then return warn("循环实例共享源码，按 e 单独编辑预览") end
         vim.cmd("close")
         M.insert(ctx.ui or ctx.cpp,entry)
     end, { buffer = bufnr, desc = "插入控件（向导）" })
     vim.keymap.set("n", "g", function()
         if not ctx.cpp then return warn("动态管理需要配套 C++ 源文件") end
         local selected = entry_at_cursor(bufnr)
+        if selected and selected.instance then return warn("循环实例共享源码，按 e 单独编辑预览") end
         vim.cmd("close")
         local fresh = require("qt-assistant.core.connections").session(ctx.cpp)
         if fresh then
             require("qt-assistant.core.dynamic_widgets").open(fresh, CATALOG, custom_kinds(fresh), "manage", selected)
         end
     end, { buffer = bufnr, desc = "动态创建、替换或移除控件" })
+    local function redraw_preview()
+        if managers[bufnr] and api.nvim_buf_is_valid(bufnr) then render(bufnr) end
+    end
+    for _, action in ipairs({"t", "V", "R"}) do
+        vim.keymap.set("n", action, function()
+            simulation.action(entry_at_cursor(bufnr), action, redraw_preview)
+        end, {buffer=bufnr, desc="实例预览 " .. action})
+    end
     vim.keymap.set("n", "e", function()
         local entry = entry_at_cursor(bufnr)
+        if entry and entry.instance then return simulation.inspect(entry, redraw_preview) end
         if entry then
             vim.cmd("close")
             M.properties(ctx.ui or ctx.cpp, entry)
@@ -987,6 +1005,7 @@ function M.show(file)
     end, { buffer = bufnr, desc = "编辑控件属性" })
     vim.keymap.set("n", "r", function()
         local entry = entry_at_cursor(bufnr)
+        if entry and entry.instance then return warn("循环实例共享源码，按 e 单独编辑预览") end
         if entry then
             vim.ui.input({ prompt = "新名称（同步 ui-> 引用）：", default = entry.name or "" }, function(value)
                 value = vim.trim(value or "")
@@ -1000,6 +1019,7 @@ function M.show(file)
     vim.keymap.set("n", "m", function()
         local state = managers[bufnr]
         local entry = entry_at_cursor(bufnr)
+        if entry and entry.instance then return warn("循环实例共享源码，按 e 单独编辑预览") end
         if not entry then return end
         local parents = {}
         for _, cand in ipairs(state.tree) do
@@ -1022,6 +1042,7 @@ function M.show(file)
     end, { buffer = bufnr, desc = "移动控件" })
     vim.keymap.set("n", "c", function()
         local entry = entry_at_cursor(bufnr)
+        if entry and entry.instance then return warn("循环实例共享源码，按 e 单独编辑预览") end
         if entry then
             copy_widget(managers[bufnr].ctx, entry)
             refresh()
@@ -1029,6 +1050,7 @@ function M.show(file)
     end, { buffer = bufnr, desc = "复制控件" })
     vim.keymap.set("n", "d", function()
         local entry = entry_at_cursor(bufnr)
+        if entry and entry.instance then return warn("循环实例共享源码，按 e 单独编辑预览") end
         if entry then
             delete_widget(managers[bufnr].ctx, entry)
             refresh()
@@ -1036,6 +1058,7 @@ function M.show(file)
     end, { buffer = bufnr, desc = "删除控件（保留槽函数）" })
     vim.keymap.set("n", "b", function()
         local entry = entry_at_cursor(bufnr)
+        if entry and entry.instance then return warn("循环实例共享源码，按 e 单独编辑预览") end
         if entry then
             vim.cmd("close")
             if not ctx.cpp then return info("此 .ui 没有配套 C++ 文件") end

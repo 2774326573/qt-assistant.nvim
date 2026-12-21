@@ -136,7 +136,19 @@ end, { bang = true, desc = '控件面板（加 ! 打开完整向导和动态加�
 vim.api.nvim_create_user_command('QtWidgets', function()
     if not ensure_loaded() then return end
     require('qt-assistant').show_widgets()
-end, { desc = '控件管理器（层级树 / 重命名 / 移动 / 复制 / 删除）' })
+end, { desc = '原生 Qt 布局预览与实例模拟' })
+
+vim.api.nvim_create_user_command('QtWidgetTree', function()
+    if ensure_loaded() then require('qt-assistant.core.widgets').show_tree() end
+end, { desc = '控件源码树及结构管理' })
+
+vim.api.nvim_create_user_command('QtPreviewClose', function()
+    require('qt-assistant.core.widget_window').stop()
+end, { desc = '关闭 Qt 图形预览' })
+
+vim.api.nvim_create_user_command('QtPreviewStatus', function()
+    print(require('qt-assistant.core.widget_window').status())
+end, { desc = '查看 Qt 图形预览状态' })
 
 vim.api.nvim_create_user_command('QtWidgetProperties', function()
     if not ensure_loaded() then return end
