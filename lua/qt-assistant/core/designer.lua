@@ -54,6 +54,12 @@ function M.find_ui_files_async(project_path, callback, opts)
         max_dirs = 1200,
         max_entries = 25000,
         limit = 200,
+        priority = function(name, parent)
+            local key = name:lower()
+            if key == "ui" or key == "forms" then return 3 end
+            if key == "src" or key == "app" or key == "source" then return math.max(parent, 2) end
+            return parent
+        end,
         match = function(name, dir)
             if name:match('%.ui$') then return dir .. '/' .. name end
         end,
@@ -105,7 +111,7 @@ function M.find_ui_files(project_path)
 
     local files, seen = {}, {}
     local checked = 0
-    for _, dir in ipairs({ root .. '/app/ui', root .. '/ui', root .. '/forms', root }) do
+    for _, dir in ipairs({ root .. '/app/ui', root .. '/src/ui', root .. '/ui', root .. '/forms', root }) do
         if checked >= 300 or #files >= 100 then break end
         local handle = uv.fs_scandir(dir)
         if handle then
@@ -342,7 +348,9 @@ end
 function M.select_ui_file_to_open()
     M.find_ui_files_async(nil, function(ui_files, stats)
         if #ui_files == 0 then
-            vim.notify('No UI files found in project', vim.log.levels.WARN)
+            local message = stats.truncated and "UI 文件搜索达到上限，已扫描范围内未找到 .ui 文件"
+                or "项目中未找到 .ui 文件"
+            vim.notify(message, vim.log.levels.WARN)
             return
         end
         if stats.truncated then

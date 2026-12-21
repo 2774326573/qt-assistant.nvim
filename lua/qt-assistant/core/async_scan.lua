@@ -32,10 +32,12 @@ function M.walk(opts, callback)
     local max_entries = math.max(1, math.floor(tonumber(opts.max_entries) or 25000))
     local limit = math.max(1, math.floor(tonumber(opts.limit) or 20))
     local batch_size = math.max(1, math.min(tonumber(opts.batch_size) or 128, 512))
-    local queue = { { path = root, depth = 0 } }
+    -- FIFO within each tier. Other callers retain breadth-first traversal.
+    local queues = { { { path = root, depth = 0, priority = 1 } }, {}, {} }
+    local heads = { 1, 1, 1 }
     local queued = { [root] = true }
     local results, result_seen = {}, {}
-    local head, visited_dirs, visited_entries = 1, 0, 0
+    local visited_dirs, visited_entries = 0, 0
     local cancelled, finished = false, false
 
     local function finish(reason)
@@ -58,10 +60,15 @@ function M.walk(opts, callback)
         if #results >= limit then return finish("limit") end
         if visited_dirs >= max_dirs then return finish("directory_limit") end
         if visited_entries >= max_entries then return finish("entry_limit") end
-        if head > #queue then return finish("complete") end
-
-        local dir = queue[head]
-        head = head + 1
+        local dir
+        for tier = 3, 1, -1 do
+            dir = queues[tier][heads[tier]]
+            if dir then
+                heads[tier] = heads[tier] + 1
+                break
+            end
+        end
+        if not dir then return finish("complete") end
         visited_dirs = visited_dirs + 1
 
         uv.fs_scandir(dir.path, function(err, handle)
@@ -85,9 +92,11 @@ function M.walk(opts, callback)
                     if kind == "directory" and dir.depth < max_depth
                         and not M.ignore_directory(name) then
                         local child = dir.path .. "/" .. name
+                        local priority = opts.priority and opts.priority(name, dir.priority) or 1
+                        local queue = queues[priority]
                         if not queued[child] and #queue < max_dirs then
                             queued[child] = true
-                            table.insert(queue, { path = child, depth = dir.depth + 1 })
+                            table.insert(queue, { path = child, depth = dir.depth + 1, priority = priority })
                         end
                     elseif kind == "file" then
                         local result = opts.match(name, dir.path)
