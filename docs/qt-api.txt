@@ -1,0 +1,18 @@
+qt|QT5_ADD_BIG_RESOURCES|outfiles
+qt|QT5_ADD_BINARY_RESOURCES|target
+qt|QT5_ADD_DBUS_ADAPTOR|_sources _xml_file _include _parentClass
+qt|QT5_ADD_DBUS_INTERFACE|_sources _interface _basename
+qt|QT5_ADD_DBUS_INTERFACES|_sources
+qt|QT5_ADD_RESOURCES|outfiles
+qt|qt5_add_statecharts|outfiles
+qt|QT5_ADD_TRANSLATION|_qm_files
+qt|QT5_CREATE_MOC_COMMAND|infile outfile moc_flags moc_options moc_target moc_depends
+qt|QT5_CREATE_TRANSLATION|_qm_files
+qt|QT5_GENERATE_DBUS_INTERFACE|_header
+qt|QT5_GENERATE_MOC|infile outfile
+qt|qt5_generate_repc|outfiles infile outputtype
+qt|QT5_GET_MOC_FLAGS|_moc_flags
+qt|QT5_MAKE_OUTPUT_FILE|infile prefix ext outfile
+qt|qt5_use_modules|_target _link_type
+qt|QT5_WRAP_CPP|outfiles
+qt|QT5_WRAP_UI|outfiles

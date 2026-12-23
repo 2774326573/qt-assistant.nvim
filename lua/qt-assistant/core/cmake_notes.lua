@@ -1,0 +1,23 @@
+-- Short Chinese notes augment the installed manual, preserving the full entry.
+return {
+    cmake_minimum_required={"声明最低 CMake 版本，同时设置对应的策略兼容基线。","cmake_minimum_required(VERSION 3.21)","project"},
+    project={"指定项目名、版本和启用的编程语言。","project(Demo VERSION 1.0 LANGUAGES CXX)","cmake_minimum_required add_executable"},
+    set={"给变量赋值。普通变量和 CACHE 缓存变量作用域不同。",'set(APP_NAME "Demo")',"option unset"},
+    option={"定义布尔缓存选项。已有缓存时修改默认值通常不会覆盖旧值。",'option(ENABLE_CAMERA "Enable camera support" ON)',"set if"},
+    find_package={"查找依赖。REQUIRED 表示未找到时停止配置，COMPONENTS 指定需要的模块。","find_package(Qt6 REQUIRED COMPONENTS Widgets Network)","target_link_libraries"},
+    add_executable={"创建可执行目标。第一个参数是目标名，后面列出源文件。","add_executable(Demo main.cpp window.cpp)","target_sources target_link_libraries"},
+    add_library={"创建库目标。STATIC 为静态库，SHARED 为动态库，INTERFACE 用于传递使用要求。","add_library(core STATIC core.cpp)","target_include_directories"},
+    target_sources={"向已声明的目标追加源文件。仅内部使用的实现文件放在 PRIVATE 后。","target_sources(Demo PRIVATE window.cpp window.ui)","add_executable"},
+    target_link_libraries={"链接依赖。PRIVATE 供目标自身使用，PUBLIC 同时传递使用要求，INTERFACE 仅传给使用者。","target_link_libraries(Demo PRIVATE Qt6::Widgets)","find_package"},
+    target_include_directories={"为指定目标添加头文件搜索目录，公共头目录一般使用 PUBLIC。","target_include_directories(core PUBLIC include)","add_library"},
+    target_compile_definitions={"为目标添加预处理宏，无需写 -D。","target_compile_definitions(Demo PRIVATE ENABLE_CAMERA=1)","target_compile_options"},
+    target_compile_options={"添加目标级编译选项。按编译器筛选不兼容的参数。",'target_compile_options(Demo PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")',"target_compile_definitions"},
+    add_subdirectory={"处理子目录中的 CMakeLists.txt，常用于拆分子工程。","add_subdirectory(src)","include"},
+    include={"在当前作用域加载另一个 CMake 文件或模块。","include(GNUInstallDirs)","add_subdirectory"},
+    configure_file={"从模板生成文件。@ONLY 仅替换 @变量名@ 形式的占位符。","configure_file(config.h.in config.h @ONLY)","set"},
+    install={"为指定目标定义安装规则。相对目录基于安装前缀。","install(TARGETS Demo RUNTIME DESTINATION bin)","CMAKE_INSTALL_PREFIX"},
+    add_test={"注册测试命令。先在顶层启用测试，再用 ctest 运行。","enable_testing()\nadd_test(NAME smoke COMMAND Demo --test)","enable_testing"},
+    ["function"]={"定义带独立变量作用域的函数，调用结束后局部变量不外泄。","function(report name)\n  message(STATUS \"Hello ${name}\")\nendfunction()","macro"},
+    macro={"定义在调用者作用域展开的宏，注意避免覆盖调用者变量。","macro(report name)\n  message(STATUS \"Hello ${name}\")\nendmacro()","function"},
+    CMAKE_BUILD_TYPE={"单配置生成器的构建模式。Visual Studio 等多配置生成器使用 --config。","cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release","CMAKE_CONFIGURATION_TYPES"},
+}

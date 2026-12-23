@@ -1,5 +1,7 @@
 <h1 align="center">Neovim Qt 助手</h1>
 
+[项目配置与构建指南](docs/QtGuide.md) · `:QtSettings` 多页设置 · `:QtWizard` 新增方案 · `:QtProfiles` 版本管理 · `:QtGuide` 离线指南
+
 <p align="center">
   <b>在 Neovim 里完成 Qt C++ 开发闭环 —— 工程管理 · UI Designer · 类生成 · 构建 · 调试</b>
 </p>

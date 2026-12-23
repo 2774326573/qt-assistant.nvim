@@ -60,6 +60,16 @@ local REQUIRED_MODULES = {
 
 -- Every user command must resolve to these real functions.
 local COMMAND_TARGETS = {
+    QtWidgetTree = { { 'qt-assistant.core.widgets', 'show_tree' } },
+    QtPreviewClose = { { 'qt-assistant.core.widget_window', 'stop' } },
+    QtPreviewStatus = { { 'qt-assistant.core.widget_window', 'status' } },
+    QtTemplatesOpenCustomDir = { { 'qt-assistant.core.config', 'get' } },
+    QtDoctor = { { 'qt-assistant.core.system', 'get_os' } },
+    QtSettings = { { 'qt-assistant.ui.settings', 'open' } },
+    QtWizard = { { 'qt-assistant.ui.settings', 'open' } },
+    QtProfiles = { { 'qt-assistant.ui.settings', 'open' } },
+    QtReference = { { 'qt-assistant.ui.reference', 'open' } },
+    QtGuide = { { 'qt-assistant.ui.guide', 'open' } },
     QtAssistant = { { 'qt-assistant', 'show_main_interface' } },
     QtNewProject = {
         { 'qt-assistant.core.project_manager', 'new_project' },
@@ -1647,6 +1657,10 @@ check('every user command loads without error', function()
             if not ran then
                 error(name .. ' failed: ' .. tostring(cmd_err))
             end
+            if vim.bo.filetype == 'qt_assistant_prompt' then vim.cmd('normal q') end
+            if vim.b.qt_guide or vim.bo.filetype == 'qt_assistant_settings' then
+                vim.cmd('normal q')
+            end
         end
         vim.wait(200)
     end)
@@ -1981,6 +1995,14 @@ end)
 
 check('QtWidgets compact overview and main window insertion targets', function()
     dofile(root .. '/tests/widget_overview.lua')
+end)
+
+check('Offline reference, K lookup and copy', function()
+    dofile(root .. '/tests/reference.lua')
+end)
+
+check('Settings pages, guide, profile persistence and builds', function()
+    dofile(root .. '/tests/settings.lua')
 end)
 
 check('QtDocs section navigation and image preview lifecycle', function()

@@ -1,0 +1,35 @@
+*qt-assistant.txt*     Qt Assistant project settings               *qt-assistant*
+
+                                                          *:QtSettings*
+:QtSettings     Open floating settings. Tab switches panes, Enter edits or
+                selects, ? opens contextual help, Ctrl-S reviews changes
+                before saving. Click to select. Esc or q closes the panel.
+
+                                                          *:QtWizard*
+:QtWizard       Create a profile. Choose a name, build system and mode.
+                Review paths and arguments before starting a build.
+
+                                                          *:QtProfiles*
+:QtProfiles     Select, duplicate, edit, remove or set a default profile.
+                Saving a default overrides :QtBuild for this root only.
+                Restore the original build flow on this page to opt out.
+                QtRun and project F5 mappings keep their own configuration.
+
+                                                          *:QtGuide*
+:QtGuide [topic]  Open the bundled Chinese guide. Topics include start,
+                custom, xmake, cmake, ps1, versions, debug and faq.
+                Enter follows an index item. yc copies the current example.
+
+                                                          *:QtReference*
+:QtReference [query]   Browse CMake, Xmake and Qt build references.
+                K opens a short preview in build files. Enter expands it.
+                y copies syntax, r follows a related entry, q closes.
+                Examples: :QtReference add_deps
+                          :QtReference cmake addexe
+
+Local profiles are stored under stdpath('data')/qt-assistant/profiles.
+Arguments and environment values are plain text. Keep credentials out.
+Only run scripts from trusted projects. Preview commands in settings.
+Use :copen for profile build output.
+
+vim:tw=78:ts=8:noet:ft=help:norl:

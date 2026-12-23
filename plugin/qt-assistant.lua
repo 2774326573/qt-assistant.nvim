@@ -26,6 +26,47 @@ end
 
 -- ==================== Core Commands ====================
 
+for name, spec in pairs({
+    QtSettings = {1, false, "Qt 项目配置中心"},
+    QtWizard = {1, true, "新增构建方案向导"},
+    QtProfiles = {5, false, "管理项目构建方案"},
+}) do
+    vim.api.nvim_create_user_command(name, function()
+        require("qt-assistant.ui.settings").open(spec[1], spec[2])
+    end, {desc = spec[3]})
+end
+
+vim.api.nvim_create_user_command("QtGuide", function(args)
+    require("qt-assistant.ui.guide").open(args.args:lower())
+end, {
+    nargs = "?",
+    complete = function() return require("qt-assistant.ui.guide").topics end,
+    desc = "Qt 项目配置、定制与多版本构建指南",
+})
+
+vim.api.nvim_create_user_command("QtReference",function(opts)
+    require("qt-assistant.ui.reference").open(opts.args)
+end,{nargs="*",desc="CMake、Xmake 和 Qt 构建参考手册"})
+
+local function attach_reference(buf)
+    require("qt-assistant.ui.reference").attach(buf)
+end
+vim.api.nvim_create_autocmd({"BufReadPost","BufNewFile","BufEnter"},{
+    group=vim.api.nvim_create_augroup("QtAssistantReference",{clear=true}),
+    pattern={"CMakeLists.txt","*.cmake","xmake.lua","*/mk/*.lua"},
+    callback=function(ev) attach_reference(ev.buf) end,
+})
+vim.api.nvim_create_autocmd("LspAttach",{
+    group="QtAssistantReference",
+    callback=function(ev)
+        -- LazyVim installs a buffer-local Hover mapping when the client attaches.
+        vim.schedule(function()
+            if vim.api.nvim_buf_is_loaded(ev.buf) then attach_reference(ev.buf) end
+        end)
+    end,
+})
+attach_reference(vim.api.nvim_get_current_buf())
+
 -- Main interface
 vim.api.nvim_create_user_command('QtAssistant', function()
     if ensure_loaded() then

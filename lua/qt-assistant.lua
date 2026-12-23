@@ -548,6 +548,8 @@ end
 
 -- Build Management
 function M.build_project(build_type)
+    local profiles = require("qt-assistant.core.profiles")
+    if profiles.default_build(profiles.root(), build_type) then return true end
     local build_manager = require("qt-assistant.core.build_manager")
     return build_manager.select_build_system(function()
         if build_type then
@@ -853,6 +855,9 @@ function M.show_help()
 
 	local help_text = {
 		"=== Qt Assistant - Essential Commands ===",
+        "  :QtReference  构建参考手册    K 在构建文件中查询光标下的名称",
+        "  :QtSettings   配置中心     :QtWizard   新增方案     :QtProfiles   方案管理",
+        "  :QtGuide      中文指南     g? 打开指南    :QtGuide xmake / cmake / ps1",
 		"",
 		"Project Management:",
 		"  :QtNewProject <name> <type>  - Create new Qt project",
@@ -951,7 +956,11 @@ function M.show_help()
 	vim.api.nvim_win_set_option(win, "relativenumber", false)
 	vim.api.nvim_buf_set_option(buf, "modifiable", false)
 	
-	-- Close with q or Esc
+	vim.keymap.set("n", "g?", function()
+        vim.api.nvim_win_close(win, true)
+        require("qt-assistant.ui.guide").open()
+    end, {buffer=buf, desc="Qt 项目指南"})
+    -- Close with q or Esc
 	vim.api.nvim_buf_set_keymap(buf, "n", "q", "<cmd>close<cr>", { noremap = true, silent = true })
 	vim.api.nvim_buf_set_keymap(buf, "n", "<Esc>", "<cmd>close<cr>", { noremap = true, silent = true })
 end

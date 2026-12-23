@@ -1,5 +1,7 @@
 <h1 align="center">Qt Assistant for Neovim</h1>
 
+[Project guide (中文)](docs/QtGuide.md) · `:QtSettings` settings · `:QtWizard` new profile · `:QtProfiles` profile manager · `:QtGuide` offline guide
+
 <p align="center">
   <b>Complete Qt C++ development loop inside Neovim — project management · UI Designer · class generation · build · debug</b>
 </p>

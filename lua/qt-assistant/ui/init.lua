@@ -85,6 +85,7 @@ function M.show_main_interface()
             { "J", "定位控件", qt.locate_control },
             { "H", "查阅 Qt 文档", "QtDocs" },
             { "s", "查看配置", qt.show_current_config },
+            { "g", "项目配置中心", "QtSettings" },
             { "R", "重新配置项目", qt.reconfigure_project },
             { "h", "快捷键帮助", qt.show_help },
             { "w", "动态控件与向导", "QtInsertWidget!" },
@@ -105,6 +106,7 @@ function M.show_main_interface()
             { "7", "按 C++17 构建", standard("17") },
             { "2", "按 C++20 构建", standard("20") },
             { "M", "检查元类型", "QtCheckMetaTypes" },
+            { "G", "配置指南", "QtGuide" },
         },
     }
     local width = math.max(12, math.min(60, vim.o.columns-4))
