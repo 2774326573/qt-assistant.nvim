@@ -1050,18 +1050,19 @@ end
 
 -- Select C++ standard interactively
 function M.select_cxx_standard()
-	local standards = {"11", "14", "17", "20", "23"}
+	local standards = {"11", "14", "17", "20", "23", "26"}
 	local choices = {
 		"Select C++ Standard:",
 		"1. C++11 (Qt5 compatible)",
 		"2. C++14 (Qt5 compatible)", 
 		"3. C++17 (Qt5/Qt6 compatible, recommended)",
 		"4. C++20 (Modern C++, Qt6 preferred)",
-		"5. C++23 (Latest standard)"
+		"5. C++23 (Modern standard)",
+		"6. C++26 (Latest preview)"
 	}
 	
 	local choice = vim.fn.inputlist(choices)
-	if choice >= 1 and choice <= 5 then
+	if choice >= 1 and choice <= #standards then
 		local std = standards[choice]
 		vim.notify(string.format("Selected C++%s - Use build commands to apply", std), vim.log.levels.INFO)
 		return std

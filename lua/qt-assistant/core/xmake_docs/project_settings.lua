@@ -958,14 +958,14 @@ return {
     },
   },
   set_languages = {
-    sig = "set_languages(lang: string, ...) → nil",
-    desc = "设置 C / C++ 等语言标准版本。",
+    sig = "set_languages(lang: LanguageStandard, ...) → nil",
+    desc = "设置 C / C++ 等语言标准版本（支持到 C23 / clatest 与 C++23 / C++26 / cxxlatest）。",
     params = {
-      "lang  string  如 'c11'、'c17'、'cxx17'、'cxx20'、'cxx23'、'gnuxx20'。",
+      "lang  string  如 'c11'、'c23'、'clatest'、'cxx17'、'cxx20'、'cxx23'、'cxx26'、'cxxlatest'。",
     },
-    example = 'set_languages("c11", "cxx20")',
+    example = 'set_languages("c23", "cxx23")',
     notes = {
-      "自动转换为 MSVC /std:c++20 或 GCC/Clang -std=c++20；可同时传 C 和 C++ 标准。",
+      "自动转换为 MSVC /std:c++23preview|/std:c++latest 或 GCC/Clang -std=c++23/-std=c++26；可同时传 C 和 C++ 标准。",
     },
   },
   set_license = {

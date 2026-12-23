@@ -669,6 +669,7 @@ local function choose_project_options(project_name, template_type, target_root)
                 { label = 'C++17 (Qt5/Qt6 compatible, recommended)', value = '17' },
                 { label = 'C++20 (Modern C++, Qt6 preferred)', value = '20' },
                 { label = 'C++23', value = '23' },
+                { label = 'C++26 (Latest preview)', value = '26' },
             }
             vim.ui.select(cxx_options, {
                 prompt = 'Select C++ standard:',

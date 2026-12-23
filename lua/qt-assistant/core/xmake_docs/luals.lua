@@ -50,7 +50,7 @@ local TYPES_HEADER = [=[---@meta
 ---@alias OptimizationLevel string|"none"|"fast"|"faster"|"fastest"|"smallest"|"aggressive"
 
 ---支持的语言标准
----@alias LanguageStandard string|"c99"|"c11"|"c17"|"c23"|"cxx11"|"cxx14"|"cxx17"|"cxx20"|"cxx23"|"gnuxx17"|"gnuxx20"
+---@alias LanguageStandard string|"c99"|"c11"|"c17"|"c23"|"clatest"|"gnu11"|"gnu17"|"gnu23"|"gnulatest"|"cxx11"|"cxx14"|"cxx17"|"cxx20"|"cxx23"|"cxx26"|"cxxlatest"|"gnuxx17"|"gnuxx20"|"gnuxx23"|"gnuxx26"|"gnuxxlatest"
 
 ---支持的浮点运算模型
 ---@alias FloatPointModel string|"precise"|"fast"|"strict"|"except"|"noexcept"
